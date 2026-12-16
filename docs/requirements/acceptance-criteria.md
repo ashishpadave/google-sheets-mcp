@@ -16,6 +16,7 @@ These criteria define observable outcomes for the initial release. They will be 
 
 ## AC-02: Search contacts
 - [ ] A valid query returns matching contacts from the configured worksheet.
+- [ ] The default result limit is 20 and a caller cannot request more than 100 results.
 - [ ] Matching is case-insensitive.
 - [ ] Partial matches work across the agreed searchable fields.
 - [ ] Results contain only documented contact fields.
@@ -30,14 +31,18 @@ These criteria define observable outcomes for the initial release. They will be 
 - [ ] A missing name or missing both email and phone is rejected.
 - [ ] Optional fields respect documented length limits.
 - [ ] Exactly one row is appended for a successful request.
-- [ ] The server generates a unique contact ID and UTC creation timestamp.
+- [ ] The client supplies a UUID idempotency key for the logical add operation.
+- [ ] The server derives a stable contact ID from that key and generates a UTC creation timestamp.
+- [ ] Repeating the same add request with the same key and same payload returns the existing contact without appending another row.
+- [ ] Reusing the same key with a different payload returns an idempotency conflict without writing.
 - [ ] Caller-supplied server-managed fields are rejected or ignored according to the final schema; they are never persisted.
 - [ ] The returned confirmation identifies the saved contact.
 - [ ] A failed write is not reported as successful.
 
 ## AC-04: Duplicate detection and user-confirmed enhancement
 - [ ] Adding a contact with an email that already exists does not append a second row.
-- [ ] The duplicate result includes the existing contact and a field-by-field comparison of existing and proposed values.
+- [ ] The duplicate result includes every matching contact candidate and a field-by-field comparison of existing and proposed values.
+- [ ] If multiple candidates exist, the client requires the user to select the target before enhancement.
 - [ ] The preview identifies fields that are blank, identical or different.
 - [ ] No spreadsheet data changes when a duplicate is detected.
 - [ ] The client asks the user whether to enhance the existing record or cancel.
@@ -47,10 +52,13 @@ These criteria define observable outcomes for the initial release. They will be 
 - [ ] Server-managed fields cannot be changed by the caller.
 - [ ] A successful enhancement updates `updated_at` and returns the changed fields.
 - [ ] If the record changed after the preview, the stale enhancement request is rejected and a fresh preview is required.
+- [ ] An ambiguous enhancement timeout is reconciled by reading the record; the same write is not blindly retried.
+- [ ] Documentation explicitly states that Google Sheets cannot guarantee atomic row-level compare-and-swap and that in-process locking does not protect against external edits.
 - [ ] A duplicate without any useful new information is reported without writing an unnecessary update.
 
 ## AC-05: Spreadsheet boundary and schema
 - [ ] The server reads only the spreadsheet and worksheet configured by the operator.
+- [ ] The MVP runs as a single application instance; horizontal replicas are not enabled.
 - [ ] Tool callers cannot supply an alternate spreadsheet ID or worksheet name.
 - [ ] A missing worksheet or incompatible header row produces a clear, safe error.
 - [ ] The server does not expose arbitrary Google Drive or Sheets API operations.
