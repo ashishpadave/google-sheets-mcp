@@ -28,7 +28,8 @@ The terms **MUST**, **SHOULD** and **MAY** indicate requirement priority.
 ### FR-03: Search contacts tool
 - The server MUST expose a tool named `search_contacts`.
 - The tool MUST accept a non-empty search query.
-- Search SHOULD be case-insensitive and perform partial matching across name, email, phone and company.
+- Search MUST be case-insensitive and perform partial matching across name, email, phone and company.
+- Search MUST default to 20 results and MUST enforce an absolute maximum of 100 results.
 - Search MUST return only the documented contact fields.
 - Search MUST support a bounded `limit` parameter with a safe default and maximum.
 - Search MUST NOT modify spreadsheet data.
@@ -40,8 +41,10 @@ The terms **MUST**, **SHOULD** and **MAY** indicate requirement priority.
 - The tool MUST require a non-empty name.
 - At least one of email or phone MUST be supplied.
 - Email MUST be validated when present; optional text fields MUST have defined length limits.
-- The server MUST generate `contact_id` and `created_at`.
-- The server MUST append exactly one row using the configured column mapping.
+- The caller MUST provide a UUID `idempotency_key` for each logical add operation and reuse it only when retrying that same operation.
+- The server MUST derive a stable UUID `contact_id` from a fixed application namespace and the idempotency key, and MUST generate `created_at`.
+- Before appending, the server MUST check whether the derived `contact_id` already exists. If it exists with the same normalized request payload, the server MUST return the existing contact as an idempotent success. If the key is reused with a different payload, the server MUST return an idempotency conflict and MUST NOT write.
+- The server MUST append exactly one row using the configured column mapping when no prior operation or duplicate email exists.
 - The tool MUST return a structured confirmation containing the generated contact ID and saved contact fields.
 - Invalid input MUST NOT write a row.
 - The tool MUST NOT accept caller-supplied values for server-managed fields.
@@ -68,7 +71,9 @@ The terms **MUST**, **SHOULD** and **MAY** indicate requirement priority.
 
 ### FR-08: User-confirmed contact enhancement
 - The server MUST expose a tool named `enhance_contact`.
-- When `add_contact` detects an existing email, the result MUST identify the existing contact and show which proposed fields are missing, equal or different.
+- Duplicate email matching MUST trim surrounding whitespace and compare case-insensitively; provider-specific transformations such as removing dots or plus-addressing MUST NOT be applied.
+- When `add_contact` detects one or more existing email matches, the result MUST return all candidate contacts and show which proposed fields are missing, equal or different for each candidate.
+- The client MUST require the user to select a target contact when multiple candidates are returned.
 - Duplicate detection MUST NOT automatically merge, overwrite or append a second contact.
 - The MCP client SHOULD present the existing and proposed values and ask the user whether to enhance the existing record or cancel.
 - The client MUST NOT invoke `enhance_contact` until the user has explicitly confirmed the proposed changes.
@@ -77,6 +82,9 @@ The terms **MUST**, **SHOULD** and **MAY** indicate requirement priority.
 - The server MUST reject attempts to change `contact_id`, `created_at` or other server-managed fields.
 - The server MUST update `updated_at` after a successful enhancement.
 - If the contact has changed since the preview, the server MUST reject the stale update and require a fresh search/preview and confirmation.
+- The implementation MUST document that Google Sheets does not provide row-level compare-and-swap; the read/check/write sequence cannot guarantee atomicity against external edits or other application instances.
+- The MVP MUST run a single server instance and SHOULD serialize writes within that process. This is a mitigation, not a distributed concurrency guarantee.
+- After an ambiguous enhancement timeout, the server/client MUST reconcile by reading the contact and MUST NOT blindly retry the write.
 - If the user declines, the client MUST make no enhancement call and the spreadsheet MUST remain unchanged.
 - The server MUST NOT claim that MCP itself can verify a human's intent; the confirmation workflow is enforced through client behavior plus the explicit confirmation parameter and server-side constraints.
 
@@ -134,7 +142,7 @@ Proposed input:
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `query` | string | Yes | Text to match against name, email, phone or company |
-| `limit` | integer | No | Maximum results; default and upper bound to be fixed in design |
+| `limit` | integer | No | Maximum results; default 20, absolute maximum 100 |
 
 Proposed output:
 - A structured list of matching contacts.
@@ -147,6 +155,7 @@ Proposed input:
 
 | Field | Type | Required | Description |
 |---|---|---:|---|
+| `idempotency_key` | UUID | Yes | Stable key for this logical add operation; reuse for retries |
 | `name` | string | Yes | Contact name |
 | `email` | string | Conditional | Required if phone is absent |
 | `phone` | string | Conditional | Required if email is absent |
@@ -159,7 +168,7 @@ Proposed output:
 - Saved contact data.
 - No secrets or internal credentials.
 
-Exact length limits, result limits and duplicate policy will be fixed in the detailed design.
+Exact field length limits, maximum worksheet row count, Google API timeout and bounded retry policy will be fixed before implementation. Search limits and duplicate matching defaults are defined above.
 
 ### `enhance_contact`
 
@@ -170,7 +179,7 @@ Proposed input:
 - `replace_fields`: explicit field/value pairs selected by the user to replace populated values.
 - `confirm`: must be true.
 
-The tool returns the updated record and the fields changed. It rejects stale previews, invalid fields and requests with no effective changes.
+The tool returns the updated record and the fields changed. It rejects stale previews, invalid fields and requests with no effective changes. A timed-out enhancement is reconciled by re-reading the contact, not by blindly repeating the write.
 
 ## 5. Out of scope
 
