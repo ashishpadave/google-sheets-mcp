@@ -13,7 +13,7 @@ Use the Google Sheets API behind a repository adapter. Operate on one configured
 
 For `add_contact`, require a client-generated UUID idempotency key. Derive the stable contact ID as UUID v5 from a fixed application namespace and that key. Before appending, check whether the derived contact ID already exists. If it exists with the same normalized request payload, return the existing contact; if the payload differs, return an idempotency conflict. Use an in-process write lock to serialize add operations handled by this process.
 
-For enhancement, require the `updated_at` value observed during preview and re-read the row before writing. Use an in-process per-contact lock. On an ambiguous timeout, reconcile by reading the record; do not blindly retry the write.
+For enhancement, require an opaque SHA-256 fingerprint of the contact ID, editable field values and `updated_at`, returned during preview; re-read the row and recalculate the fingerprint before writing. This detects manual edits that do not update the timestamp. Use an in-process per-contact lock. On an ambiguous timeout, reconcile by reading the record; do not blindly retry the write.
 
 Document that Google Sheets does not provide unique constraints or row-level compare-and-swap. These measures reduce accidental duplicate writes and stale updates but do not guarantee atomicity against external edits or other server instances.
 
