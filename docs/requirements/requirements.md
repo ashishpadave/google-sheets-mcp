@@ -77,11 +77,11 @@ The terms **MUST**, **SHOULD** and **MAY** indicate requirement priority.
 - Duplicate detection MUST NOT automatically merge, overwrite or append a second contact.
 - The MCP client SHOULD present the existing and proposed values and ask the user whether to enhance the existing record or cancel.
 - The client MUST NOT invoke `enhance_contact` until the user has explicitly confirmed the proposed changes.
-- The `enhance_contact` tool MUST require an explicit confirmation field set to true, a target `contact_id`, the expected current `updated_at` value, and the field changes to apply.
+- The `enhance_contact` tool MUST require an explicit confirmation field set to true, a target `contact_id`, the expected opaque `record_version` value, and the field changes to apply.
 - By default, enhancement MUST fill blank fields only. Replacing a populated field MUST require that field to be explicitly selected for replacement in the request.
 - The server MUST reject attempts to change `contact_id`, `created_at` or other server-managed fields.
 - The server MUST update `updated_at` after a successful enhancement.
-- If the contact has changed since the preview, the server MUST reject the stale update and require a fresh search/preview and confirmation.
+- If the contact has changed since the preview, the server MUST reject the stale update and require a fresh search/preview and confirmation. The comparison MUST use the record fingerprint, not only `updated_at`, because manual spreadsheet edits may leave timestamps unchanged.
 - The implementation MUST document that Google Sheets does not provide row-level compare-and-swap; the read/check/write sequence cannot guarantee atomicity against external edits or other application instances.
 - The MVP MUST run a single server instance and SHOULD serialize writes within that process. This is a mitigation, not a distributed concurrency guarantee.
 - After an ambiguous enhancement timeout, the server/client MUST reconcile by reading the contact and MUST NOT blindly retry the write.
@@ -174,7 +174,7 @@ Exact field length limits, maximum worksheet row count, Google API timeout and b
 
 Proposed input:
 - `contact_id`: existing record identifier.
-- `expected_updated_at`: version/timestamp observed in the duplicate preview.
+- `expected_record_version`: version/timestamp observed in the duplicate preview.
 - `fill_fields`: values to write only where the current field is blank.
 - `replace_fields`: explicit field/value pairs selected by the user to replace populated values.
 - `confirm`: must be true.
