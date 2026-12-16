@@ -1,6 +1,6 @@
 # ADR-002: Use bearer-token authentication and a restricted Google service identity
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-17
 
 ## Context
