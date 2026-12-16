@@ -134,14 +134,14 @@ The client must generate a new idempotency key for a genuinely new add operation
 
 Input:
 - `contact_id`: selected existing record.
-- `expected_updated_at`: value observed in the preview.
+- `expected_record_version`: opaque SHA-256 fingerprint returned in the preview, calculated from the contact ID, editable field values and `updated_at`.
 - `fill_fields`: values to apply only when the current field is blank.
 - `replace_fields`: explicitly selected populated fields and replacement values.
 - `confirm`: required boolean and must be true.
 
 Behavior:
 1. Read the target contact from the configured worksheet.
-2. Confirm that the contact exists and its `updated_at` equals `expected_updated_at`.
+2. Confirm that the contact exists and its calculated SHA-256 `record_version` equals `expected_record_version`. This detects changes to editable cell values even if a manual spreadsheet edit leaves `updated_at` untouched.
 3. Validate that only permitted user-editable fields are requested.
 4. Apply fill-only changes and explicitly selected replacements.
 5. Reject a request with no effective changes.
@@ -228,7 +228,7 @@ The implementation must choose one credential-injection approach and document it
 1. `add_contact` detects matching email and returns candidates plus field-level preview.
 2. Client presents the existing/proposed values and asks the user to choose a candidate and approve exact changes, or cancel.
 3. On cancellation, client makes no write call.
-4. On approval, client invokes `enhance_contact` with the selected contact ID, observed `updated_at`, explicit changes and `confirm: true`.
+4. On approval, client invokes `enhance_contact` with the selected contact ID, observed `record_version`, explicit changes and `confirm: true`.
 5. Server re-reads, validates freshness and applies allowed changes.
 6. If stale, server rejects and the client must obtain a fresh preview.
 
