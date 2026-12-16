@@ -1,10 +1,10 @@
 # MVP Acceptance Criteria
 
-- **Status:** Draft for owner review
+- **Status:** Approved — MVP 0.1
 - **Milestone:** MVP 0.1
 - **Related:** [Project Brief](project-brief.md), [Requirements](requirements.md)
 
-These criteria define observable outcomes for the initial release. They will be converted into GitHub Issues after the requirements baseline is approved.
+These criteria define observable outcomes for the approved initial release and are traced to GitHub implementation Issues.
 
 ## AC-01: MCP connection and discovery
 - [ ] An MCP-compatible client can connect to the configured remote endpoint over HTTPS.
@@ -51,7 +51,7 @@ These criteria define observable outcomes for the initial release. They will be 
 - [ ] Enhancement fills blank fields by default and does not overwrite populated values unless the user explicitly selected those fields for replacement.
 - [ ] Server-managed fields cannot be changed by the caller.
 - [ ] A successful enhancement updates `updated_at` and returns the changed fields.
-- [ ] If the record changed after the preview, the stale enhancement request is rejected and a fresh preview is required.
+- [ ] If the record changed after the preview, the stale enhancement request is rejected using the SHA-256 `record_version` fingerprint and a fresh preview is required, including when a manual edit did not update `updated_at`.
 - [ ] An ambiguous enhancement timeout is reconciled by reading the record; the same write is not blindly retried.
 - [ ] Documentation explicitly states that Google Sheets cannot guarantee atomic row-level compare-and-swap and that in-process locking does not protect against external edits.
 - [ ] A duplicate without any useful new information is reported without writing an unnecessary update.
