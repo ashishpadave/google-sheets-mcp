@@ -10,7 +10,7 @@ These criteria define observable outcomes for the initial release. They will be 
 - [ ] An MCP-compatible client can connect to the configured remote endpoint over HTTPS.
 - [ ] An unauthenticated request is rejected.
 - [ ] An authenticated client completes MCP initialization.
-- [ ] Tool discovery returns exactly the intended MVP tools: `search_contacts` and `add_contact`.
+- [ ] Tool discovery returns exactly the intended MVP tools: `search_contacts`, `add_contact` and `enhance_contact`.
 - [ ] Tool input schemas and descriptions are available to the client.
 - [ ] The server can be tested without Claude API access.
 
@@ -35,13 +35,27 @@ These criteria define observable outcomes for the initial release. They will be 
 - [ ] The returned confirmation identifies the saved contact.
 - [ ] A failed write is not reported as successful.
 
-## AC-04: Spreadsheet boundary and schema
+## AC-04: Duplicate detection and user-confirmed enhancement
+- [ ] Adding a contact with an email that already exists does not append a second row.
+- [ ] The duplicate result includes the existing contact and a field-by-field comparison of existing and proposed values.
+- [ ] The preview identifies fields that are blank, identical or different.
+- [ ] No spreadsheet data changes when a duplicate is detected.
+- [ ] The client asks the user whether to enhance the existing record or cancel.
+- [ ] If the user declines, no enhancement tool call is made and the record remains unchanged.
+- [ ] The enhancement tool requires `confirm: true`.
+- [ ] Enhancement fills blank fields by default and does not overwrite populated values unless the user explicitly selected those fields for replacement.
+- [ ] Server-managed fields cannot be changed by the caller.
+- [ ] A successful enhancement updates `updated_at` and returns the changed fields.
+- [ ] If the record changed after the preview, the stale enhancement request is rejected and a fresh preview is required.
+- [ ] A duplicate without any useful new information is reported without writing an unnecessary update.
+
+## AC-05: Spreadsheet boundary and schema
 - [ ] The server reads only the spreadsheet and worksheet configured by the operator.
 - [ ] Tool callers cannot supply an alternate spreadsheet ID or worksheet name.
 - [ ] A missing worksheet or incompatible header row produces a clear, safe error.
 - [ ] The server does not expose arbitrary Google Drive or Sheets API operations.
 
-## AC-05: Security
+## AC-06: Security
 - [ ] The remote endpoint rejects missing and invalid bearer tokens.
 - [ ] Valid authentication permits only the implemented tool operations.
 - [ ] Google credentials and MCP bearer token are provided through runtime secret configuration.
@@ -50,14 +64,14 @@ These criteria define observable outcomes for the initial release. They will be 
 - [ ] Public deployment uses HTTPS.
 - [ ] Demonstration records are synthetic.
 
-## AC-06: Reliability and error handling
+## AC-07: Reliability and error handling
 - [ ] Google API timeout and upstream errors are converted to controlled tool errors.
 - [ ] Quota/rate-limit responses are handled without unbounded retries.
 - [ ] Logs provide enough diagnostic context without logging secrets or full contact data.
 - [ ] The server starts with valid configuration and fails clearly with invalid required configuration.
 - [ ] Graceful shutdown is verified.
 
-## AC-07: Quality and reproducibility
+## AC-08: Quality and reproducibility
 - [ ] Unit tests cover validation and core search/add behavior.
 - [ ] Integration tests cover Google Sheets adapter behavior against mocks and, separately, a dedicated test spreadsheet.
 - [ ] MCP protocol behavior is tested using MCP Inspector or an equivalent client.
@@ -66,7 +80,7 @@ These criteria define observable outcomes for the initial release. They will be 
 - [ ] A clean checkout can be configured and run using README instructions.
 - [ ] No Claude API or paid LLM API is required to build, test or run the server.
 
-## AC-08: Documentation and demonstration
+## AC-09: Documentation and demonstration
 - [ ] README describes the problem, scope, architecture, setup and limitations.
 - [ ] Required environment variables and secret setup are documented with safe examples.
 - [ ] Tool schemas and examples are documented.
