@@ -1,0 +1,163 @@
+# Requirements: Google Sheets CRM MCP
+
+- **Status:** Draft for owner review
+- **Baseline:** MVP 0.1
+- **Related:** [Project Brief](project-brief.md)
+
+## 1. Scope and terminology
+
+The system consists of an MCP server, a configured Google Sheets document and an MCP-compatible client. The server exposes a narrow contact-management capability. The AI client and its model are external dependencies.
+
+The terms **MUST**, **SHOULD** and **MAY** indicate requirement priority.
+
+## 2. Functional requirements
+
+### FR-01: MCP server lifecycle
+- The application MUST start as an MCP server using the official MCP TypeScript SDK.
+- The remote deployment MUST expose the MCP Streamable HTTP transport.
+- The server MUST support MCP initialization, tool discovery and tool invocation according to the SDK/protocol version selected.
+- The server MUST shut down cleanly and release resources.
+
+### FR-02: Configured spreadsheet boundary
+- The server MUST read the spreadsheet ID and worksheet name from configuration.
+- The server MUST NOT accept an arbitrary spreadsheet ID or worksheet name from tool callers.
+- The Google service identity MUST be granted access only to the demonstration spreadsheet where practical.
+- The server MUST validate that the configured worksheet exists and has the expected headers.
+- Missing or invalid configuration MUST cause a clear startup/operation failure without exposing secrets.
+
+### FR-03: Search contacts tool
+- The server MUST expose a tool named `search_contacts`.
+- The tool MUST accept a non-empty search query.
+- Search SHOULD be case-insensitive and perform partial matching across name, email, phone and company.
+- Search MUST return only the documented contact fields.
+- Search MUST support a bounded `limit` parameter with a safe default and maximum.
+- Search MUST NOT modify spreadsheet data.
+- No-match results MUST be a valid empty result, not an error.
+- The tool description MUST explain the search fields and result limit.
+
+### FR-04: Add contact tool
+- The server MUST expose a tool named `add_contact`.
+- The tool MUST require a non-empty name.
+- At least one of email or phone MUST be supplied.
+- Email MUST be validated when present; optional text fields MUST have defined length limits.
+- The server MUST generate `contact_id` and `created_at`.
+- The server MUST append exactly one row using the configured column mapping.
+- The tool MUST return a structured confirmation containing the generated contact ID and saved contact fields.
+- Invalid input MUST NOT write a row.
+- The tool MUST NOT accept caller-supplied values for server-managed fields.
+
+### FR-05: Authentication and authorization
+- The remote HTTP endpoint MUST require bearer-token authentication.
+- Missing or invalid credentials MUST be rejected before tool execution.
+- The bearer token MUST be configured outside source control and compared without leaking it in logs or errors.
+- The Google service identity MUST have only the permissions needed to access the configured spreadsheet.
+- The server MUST NOT expose a tool that changes the spreadsheet boundary or grants broader Google access.
+
+### FR-06: Error behavior
+- Tool errors MUST be understandable and safe for an MCP client to present.
+- Errors MUST distinguish validation failures, missing configuration, authorization failures, not-found resources, quota/rate-limit conditions and transient upstream failures where practical.
+- Errors MUST NOT contain access tokens, service-account private keys, raw authorization headers or unnecessary personal data.
+- Transient upstream failures MAY be retried with bounded backoff only where the operation is safe to retry.
+- The server MUST use explicit timeouts for Google API calls.
+
+### FR-07: Observability
+- The server SHOULD emit structured logs for startup, tool invocation outcome, upstream failures and shutdown.
+- Logs MUST NOT contain secrets or full contact records by default.
+- Requests SHOULD have correlation identifiers where supported by the transport/runtime.
+- A health/readiness mechanism SHOULD be provided for deployment operations without exposing sensitive configuration.
+
+## 3. Non-functional requirements
+
+### NFR-01: Model independence
+The MCP server MUST NOT call Claude API or any LLM API. Model selection, inference and natural-language reasoning belong to the external MCP client.
+
+### NFR-02: Protocol interoperability
+The server MUST use standard MCP protocol behavior through the official SDK and MUST be testable independently of a commercial AI client.
+
+### NFR-03: Security
+- All external traffic MUST use HTTPS in public deployment.
+- Secrets MUST be injected at runtime and MUST NOT be committed, baked into images or printed in logs.
+- Tool input MUST be validated at runtime.
+- The application MUST apply conservative request and payload limits.
+- The server MUST not expose arbitrary Google Drive or Sheets operations.
+
+### NFR-04: Reliability
+- Google API calls MUST have timeouts.
+- Retry behavior MUST be bounded and appropriate to operation semantics.
+- The server MUST return controlled errors when Google APIs are unavailable.
+- A failed validation or failed write MUST not be reported as successful.
+
+### NFR-05: Performance
+- Search MUST be bounded by a configurable maximum result count.
+- The implementation SHOULD avoid repeated unnecessary Google API calls.
+- Performance targets will be set after a baseline is measured against the selected synthetic dataset and hosting environment.
+
+### NFR-06: Maintainability
+- Source code MUST be TypeScript with strict type checking enabled.
+- Runtime tool schemas MUST be validated using Zod or an equivalent schema-first approach.
+- Application, MCP transport, Google Sheets adapter and configuration concerns MUST be separated.
+- Dependencies MUST be pinned through a lockfile.
+- Formatting, linting, build and automated test commands MUST be documented.
+
+### NFR-07: Testability
+- Unit tests MUST not require live Google or LLM APIs.
+- Google integration tests SHOULD use a dedicated test spreadsheet and service identity.
+- MCP protocol behavior MUST be exercised using an MCP test client/Inspector or equivalent automated client.
+- Tests MUST cover success, invalid input, authorization failure and upstream failure paths.
+
+### NFR-08: Deployability
+- The application MUST provide a Docker build.
+- Local development and test instructions MUST be reproducible.
+- Public deployment MUST be independently deployable and compatible with the portfolio's shared HTTPS ingress architecture.
+- Deployment configuration MUST not assume another portfolio application is running.
+
+## 4. Proposed tool contracts
+
+### `search_contacts`
+
+Proposed input:
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `query` | string | Yes | Text to match against name, email, phone or company |
+| `limit` | integer | No | Maximum results; default and upper bound to be fixed in design |
+
+Proposed output:
+- A structured list of matching contacts.
+- A result count.
+- No spreadsheet mutation.
+
+### `add_contact`
+
+Proposed input:
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `name` | string | Yes | Contact name |
+| `email` | string | Conditional | Required if phone is absent |
+| `phone` | string | Conditional | Required if email is absent |
+| `company` | string | No | Organisation |
+| `notes` | string | No | Non-sensitive notes |
+
+Proposed output:
+- Success indicator.
+- Generated contact ID.
+- Saved contact data.
+- No secrets or internal credentials.
+
+Exact length limits, result limits and duplicate policy will be fixed in the detailed design.
+
+## 5. Out of scope
+
+- Contact deletion or editing.
+- Bulk insert/update/delete.
+- Arbitrary spreadsheet or worksheet selection by the caller.
+- General Google Drive search.
+- Formula, formatting, chart or sheet administration.
+- Multi-tenant SaaS behavior.
+- LLM orchestration or prompt management.
+- Billing, subscription management or a custom CRM UI.
+
+## 6. Traceability
+
+Each requirement will be linked to one or more GitHub Issues. Issue closure requires test or review evidence demonstrating the relevant acceptance criteria.
