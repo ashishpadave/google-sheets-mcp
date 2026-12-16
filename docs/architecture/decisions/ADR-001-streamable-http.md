@@ -1,6 +1,6 @@
 # ADR-001: Use MCP Streamable HTTP as the MVP transport
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-17
 
 ## Context
