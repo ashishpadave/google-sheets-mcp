@@ -1,6 +1,6 @@
 # Requirements: Google Sheets CRM MCP
 
-- **Status:** Draft for owner review
+- **Status:** Approved — MVP 0.1
 - **Baseline:** MVP 0.1
 - **Related:** [Project Brief](project-brief.md)
 
