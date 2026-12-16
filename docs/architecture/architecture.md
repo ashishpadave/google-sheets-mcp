@@ -1,6 +1,6 @@
 # Architecture: Google Sheets CRM MCP
 
-- **Status:** Proposed — owner approval required
+- **Status:** Approved — MVP 0.1
 - **Baseline:** MVP 0.1
 - **Related:** [Project brief](../requirements/project-brief.md), [Requirements](../requirements/requirements.md), [Acceptance criteria](../requirements/acceptance-criteria.md)
 - **Last updated:** 2026-12-17
