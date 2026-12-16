@@ -2,7 +2,7 @@
 
 - **Status:** Approved — MVP 0.1
 - **Baseline:** MVP 0.1
-- **Related:** [Project brief](../requirements/project-brief.md), [Requirements](../requirements/requirements.md), [Acceptance criteria](../requirements/acceptance-criteria.md)
+- **Related:** [Project brief](../requirements/project-brief.md), [Requirements](../requirements/requirements.md), [Acceptance criteria](../requirements/acceptance-criteria.md), [Operational limits](../requirements/operational-limits.md)
 - **Last updated:** 2026-12-17
 
 ## 1. Architecture goals
@@ -288,12 +288,6 @@ No unit test should require Google credentials or a live LLM API.
 - Audit history, soft delete, multi-user OAuth, multi-tenant configuration, bulk operations and a UI are out of scope.
 - Exact string limits, maximum row count, API retry policy and supported Node/MCP SDK versions must be fixed before implementation.
 
-## 14. Proposed architecture acceptance gate
+## 14. Architecture baseline approval
 
-Before implementation begins, the owner should approve:
-1. The proposed tool contracts and client/server confirmation responsibility.
-2. The single-instance Google Sheets consistency limitations.
-3. Required idempotency key for `add_contact`.
-4. Email-only duplicate detection for MVP.
-5. Remote Streamable HTTP and single bearer-token deployment model.
-6. Worksheet schema and operational limits.
+The owner approved this architecture and the associated decisions for MVP 0.1 on 2026-12-17. Operational limits are specified in [Operational Limits](../requirements/operational-limits.md). Implementation work must follow these documents; changes require an issue and an ADR or requirements update where appropriate.
