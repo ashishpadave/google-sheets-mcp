@@ -61,7 +61,9 @@ The server will use a dedicated Google identity with access only to the demonstr
 
 ## Current status
 
-No application functionality is implemented or verified yet. The proposed MCP tool surface is `search_contacts`, `add_contact` and `enhance_contact`. The repository currently contains project definition and requirements documentation only.
+The MVP 0.1 requirements and architecture baseline are approved. No application functionality is implemented or verified yet.
+
+Implementation tracking: [MVP 0.1 GitHub issue](https://github.com/ashishpadave/google-sheets-mcp/issues/1), with sequenced implementation issues #2–#12. The proposed MCP tool surface is `search_contacts`, `add_contact` and `enhance_contact`. The repository currently contains project definition and requirements documentation only.
 
 ## Licence
 
