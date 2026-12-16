@@ -183,7 +183,7 @@ The tool returns the updated record and the fields changed. It rejects stale pre
 
 ## 5. Out of scope
 
-- Contact deletion or editing.
+- Contact deletion or general-purpose editing. The constrained user-confirmed enrichment operation defined in FR-08 is the only permitted update to an existing contact.
 - Bulk insert/update/delete.
 - Arbitrary spreadsheet or worksheet selection by the caller.
 - General Google Drive search.
