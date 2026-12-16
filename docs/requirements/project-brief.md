@@ -29,6 +29,7 @@ Giving an AI client broad spreadsheet or Drive access is unnecessarily powerful 
 1. A user asks an AI client to find a contact by name, email, phone number or company. The client invokes `search_contacts`; the server searches the configured worksheet and returns matching records.
 2. A user asks the AI client to add a new contact. The client invokes `add_contact`; the server validates the fields, writes one record and returns a concise confirmation.
 3. A user provides incomplete or invalid contact information. The server rejects the request with a clear validation error and does not write a row.
+4. A user tries to add a contact whose email already exists. The server returns the existing contact and a field-by-field comparison, without changing data. The AI client asks whether the user wants to enhance the existing record or cancel. Only after explicit confirmation does the client invoke the enhancement operation.
 4. Google authentication, permissions or API access fails. The server returns a safe, actionable error without exposing credentials or internal details.
 
 ## 4. Proposed contact data model
@@ -44,6 +45,7 @@ The initial worksheet uses a documented header row:
 | `company` | Organisation | Optional |
 | `notes` | Non-sensitive context | Optional |
 | `created_at` | Creation timestamp | Server-generated UTC ISO 8601 |
+| `updated_at` | Last modification timestamp | Server-generated UTC ISO 8601; initially equal to `created_at` |
 
 At least one of email or phone must be supplied in addition to the required name. The server owns `contact_id` and `created_at`; callers cannot override them.
 
@@ -56,7 +58,8 @@ The first release assumes a single header row and a single configured worksheet.
 - Authenticated remote endpoint.
 - One configured Google spreadsheet and worksheet.
 - `search_contacts` read operation.
-- `add_contact` single-record write operation.
+- `add_contact` single-record write operation with duplicate-email detection.
+- `enhance_contact` operation for user-confirmed enrichment of an existing contact.
 - Input validation and bounded result size.
 - Consistent tool result and error behavior.
 - Automated unit and integration tests.
@@ -90,7 +93,7 @@ The following are proposed for the MVP and should be confirmed before architectu
 
 1. The initial data model and required contact fields.
 2. Search semantics: case-insensitive partial matching across name, email, phone and company.
-3. Duplicate handling: whether an exact email match should be rejected, warned about or allowed.
+3. Duplicate handling: detect an exact email match, show a comparison and require explicit user confirmation before enhancing the existing record. Never silently merge or overwrite.
 4. Maximum search result count and default value.
 5. Whether the initial deployment is a local stdio server, remote Streamable HTTP server, or both. The current direction favours remote Streamable HTTP.
 6. Authentication model: one server-side bearer token for the demonstration plus a Google service identity restricted to the target sheet.
@@ -114,7 +117,7 @@ These are explicit design decisions, not hidden implementation assumptions.
 | Service account credentials exposed | Secret injection at runtime; no credential files committed |
 | MCP endpoint exposed publicly | HTTPS, bearer authentication, narrow tool surface and request limits |
 | Wrong spreadsheet layout | Validate configured worksheet headers at startup or before operations |
-| Duplicate contacts | Decide and implement explicit duplicate semantics; document concurrency limitation |
+| Duplicate contacts | Preview differences, require explicit confirmation, protect against stale updates and document concurrency limitations |
 | Google API quota or transient failure | Bounded retries only for safe operations, timeouts and clear errors |
 | Malicious or oversized tool input | Schema validation, length limits and bounded result counts |
 | AI client interprets tool output incorrectly | Stable structured output and explicit tool descriptions |
