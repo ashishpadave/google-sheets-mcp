@@ -66,6 +66,20 @@ The terms **MUST**, **SHOULD** and **MAY** indicate requirement priority.
 - Requests SHOULD have correlation identifiers where supported by the transport/runtime.
 - A health/readiness mechanism SHOULD be provided for deployment operations without exposing sensitive configuration.
 
+### FR-08: User-confirmed contact enhancement
+- The server MUST expose a tool named `enhance_contact`.
+- When `add_contact` detects an existing email, the result MUST identify the existing contact and show which proposed fields are missing, equal or different.
+- Duplicate detection MUST NOT automatically merge, overwrite or append a second contact.
+- The MCP client SHOULD present the existing and proposed values and ask the user whether to enhance the existing record or cancel.
+- The client MUST NOT invoke `enhance_contact` until the user has explicitly confirmed the proposed changes.
+- The `enhance_contact` tool MUST require an explicit confirmation field set to true, a target `contact_id`, the expected current `updated_at` value, and the field changes to apply.
+- By default, enhancement MUST fill blank fields only. Replacing a populated field MUST require that field to be explicitly selected for replacement in the request.
+- The server MUST reject attempts to change `contact_id`, `created_at` or other server-managed fields.
+- The server MUST update `updated_at` after a successful enhancement.
+- If the contact has changed since the preview, the server MUST reject the stale update and require a fresh search/preview and confirmation.
+- If the user declines, the client MUST make no enhancement call and the spreadsheet MUST remain unchanged.
+- The server MUST NOT claim that MCP itself can verify a human's intent; the confirmation workflow is enforced through client behavior plus the explicit confirmation parameter and server-side constraints.
+
 ## 3. Non-functional requirements
 
 ### NFR-01: Model independence
@@ -146,6 +160,17 @@ Proposed output:
 - No secrets or internal credentials.
 
 Exact length limits, result limits and duplicate policy will be fixed in the detailed design.
+
+### `enhance_contact`
+
+Proposed input:
+- `contact_id`: existing record identifier.
+- `expected_updated_at`: version/timestamp observed in the duplicate preview.
+- `fill_fields`: values to write only where the current field is blank.
+- `replace_fields`: explicit field/value pairs selected by the user to replace populated values.
+- `confirm`: must be true.
+
+The tool returns the updated record and the fields changed. It rejects stale previews, invalid fields and requests with no effective changes.
 
 ## 5. Out of scope
 
