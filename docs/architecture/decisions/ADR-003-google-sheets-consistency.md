@@ -1,6 +1,6 @@
 # ADR-003: Use Google Sheets as a bounded POC store with explicit consistency limitations
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-17
 
 ## Context
