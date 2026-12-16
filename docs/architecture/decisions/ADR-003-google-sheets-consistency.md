@@ -1,0 +1,27 @@
+# ADR-003: Use Google Sheets as a bounded POC store with explicit consistency limitations
+
+- **Status:** Proposed
+- **Date:** 2026-12-17
+
+## Context
+
+The project demonstrates a narrow contact-management workflow backed by an existing Google Sheet. The MVP should remain inexpensive and simple, but must not claim database guarantees that Google Sheets does not provide.
+
+## Decision
+
+Use the Google Sheets API behind a repository adapter. Operate on one configured worksheet with a fixed, validated header schema. Bound the number of rows read and run one application instance.
+
+For `add_contact`, require a client-generated UUID idempotency key. Derive the stable contact ID as UUID v5 from a fixed application namespace and that key. Before appending, check whether the derived contact ID already exists. If it exists with the same normalized request payload, return the existing contact; if the payload differs, return an idempotency conflict. Use an in-process write lock to serialize add operations handled by this process.
+
+For enhancement, require the `updated_at` value observed during preview and re-read the row before writing. Use an in-process per-contact lock. On an ambiguous timeout, reconcile by reading the record; do not blindly retry the write.
+
+Document that Google Sheets does not provide unique constraints or row-level compare-and-swap. These measures reduce accidental duplicate writes and stale updates but do not guarantee atomicity against external edits or other server instances.
+
+## Consequences
+
+- No database server, migrations or additional infrastructure are needed for the POC.
+- Deterministic contact IDs allow a retry to detect an earlier successful append.
+- The client must preserve and reuse the idempotency key for retries of the same logical add.
+- Single-instance deployment is a deliberate MVP constraint.
+- Concurrent external edits can still race with the server's read/check/write sequence.
+- If stronger consistency, scale or multi-user writes become requirements, replace the persistence adapter with a transactional database rather than layering complex workarounds onto Sheets.
