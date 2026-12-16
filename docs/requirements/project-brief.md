@@ -29,8 +29,8 @@ Giving an AI client broad spreadsheet or Drive access is unnecessarily powerful 
 1. A user asks an AI client to find a contact by name, email, phone number or company. The client invokes `search_contacts`; the server searches the configured worksheet and returns matching records.
 2. A user asks the AI client to add a new contact. The client invokes `add_contact`; the server validates the fields, writes one record and returns a concise confirmation.
 3. A user provides incomplete or invalid contact information. The server rejects the request with a clear validation error and does not write a row.
-4. A user tries to add a contact whose email already exists. The server returns the existing contact and a field-by-field comparison, without changing data. The AI client asks whether the user wants to enhance the existing record or cancel. Only after explicit confirmation does the client invoke the enhancement operation.
-4. Google authentication, permissions or API access fails. The server returns a safe, actionable error without exposing credentials or internal details.
+4. A user tries to add a contact whose email already exists. The server returns all matching candidates and field-by-field comparisons, without changing data. The AI client asks the user to select a target record and approve the exact proposed changes, or cancel. Only after explicit confirmation does the client invoke the enhancement operation.
+5. Google authentication, permissions or API access fails. The server returns a safe, actionable error without exposing credentials or internal details.
 
 ## 4. Proposed contact data model
 
@@ -58,7 +58,7 @@ The first release assumes a single header row and a single configured worksheet.
 - Authenticated remote endpoint.
 - One configured Google spreadsheet and worksheet.
 - `search_contacts` read operation.
-- `add_contact` single-record write operation with duplicate-email detection.
+- `add_contact` single-record write operation with normalized duplicate-email detection and idempotent retry handling.
 - `enhance_contact` operation for user-confirmed enrichment of an existing contact.
 - Input validation and bounded result size.
 - Consistent tool result and error behavior.
@@ -77,7 +77,7 @@ The first release assumes a single header row and a single configured worksheet.
 ## 6. Success measures
 
 The MVP is successful when:
-- An MCP client can discover and invoke the two tools using the selected transport.
+- An MCP client can discover and invoke exactly three tools (`search_contacts`, `add_contact` and `enhance_contact`) using the selected transport.
 - Search returns correct matching synthetic records within a bounded result limit.
 - Add writes one validated contact with server-generated metadata.
 - Invalid requests do not modify the spreadsheet.
@@ -92,12 +92,12 @@ The MVP is successful when:
 The following are proposed for the MVP and should be confirmed before architecture is frozen:
 
 1. The initial data model and required contact fields.
-2. Search semantics: case-insensitive partial matching across name, email, phone and company.
-3. Duplicate handling: detect an exact email match, show a comparison and require explicit user confirmation before enhancing the existing record. Never silently merge or overwrite.
-4. Maximum search result count and default value.
-5. Whether the initial deployment is a local stdio server, remote Streamable HTTP server, or both. The current direction favours remote Streamable HTTP.
-6. Authentication model: one server-side bearer token for the demonstration plus a Google service identity restricted to the target sheet.
-7. Whether the public demo will use a shared synthetic dataset or require each user to configure their own sheet.
+2. Search semantics: case-insensitive partial matching across name, email, phone and company; default 20 results, maximum 100.
+3. Duplicate handling: normalized exact email matching. Return every matching candidate; require target selection and explicit user confirmation before enhancement. Phone-only duplicate detection is deferred. Never silently merge or overwrite.
+4. Transport: remote Streamable HTTP only for MVP; use localhost for development and testing.
+5. Authentication: one server-side bearer token for the controlled demonstration plus a dedicated Google service identity restricted to the target sheet. This is not a multi-user authorization model.
+6. Add idempotency: require a client-generated UUID idempotency key and derive a stable contact ID so a retry can detect an earlier successful append.
+7. Deployment: one server instance because Google Sheets does not provide row-level compare-and-swap or unique constraints. In-process locking mitigates concurrent writes from this instance but does not guarantee atomicity against external edits.
 
 These are explicit design decisions, not hidden implementation assumptions.
 
