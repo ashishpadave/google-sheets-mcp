@@ -12,7 +12,7 @@ Small businesses, freelancers and small operational teams frequently use Google 
 
 Giving an AI client broad spreadsheet or Drive access is unnecessarily powerful for a narrowly defined contact-management task. A safer integration should expose a small set of business-oriented tools, validate all inputs, restrict access to a designated spreadsheet and make failures understandable.
 
-**The problem this project addresses:** provide a controlled, model-independent MCP interface through which a compatible AI client can search and add contact records in one configured Google Sheet, without exposing unrestricted spreadsheet operations.
+**The problem this project addresses:** provide a controlled, model-independent MCP interface through which a compatible AI client can search, add and explicitly enrich contact records in one configured Google Sheet, without exposing unrestricted spreadsheet operations.
 
 ## 2. Target users
 
@@ -67,7 +67,7 @@ The first release assumes a single header row and a single configured worksheet.
 - Demonstration using synthetic contact data and an MCP-compatible client.
 
 ### Excluded
-- Delete or update operations.
+- Contact deletion or general-purpose update/edit operations. The only permitted mutation of an existing contact is the narrowly constrained, user-confirmed enrichment workflow.
 - Bulk imports, exports or modifications.
 - Arbitrary spreadsheet IDs, worksheet selection or Google Drive search supplied by the caller.
 - Spreadsheet creation, formatting or formula editing.
