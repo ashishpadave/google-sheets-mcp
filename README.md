@@ -2,7 +2,7 @@
 
 A model-independent Model Context Protocol (MCP) server that exposes a small, controlled set of contact-management operations backed by a designated Google Sheet.
 
-**Project status:** Proposed — problem and requirements drafted; owner review pending.
+**Project status:** MVP 0.1 baseline approved — implementation not yet started.
 
 > This is an independent portfolio demonstration inspired by practical business workflows. It is not a client engagement.
 
@@ -40,7 +40,7 @@ This project explores a narrow, auditable MCP interface for searching, adding an
 - [Proposed architecture](docs/architecture/architecture.md)
 - [Architecture decision records](docs/architecture/decisions/)
 
-The proposed architecture and initial decision records are available for owner review. They are not approved or implemented yet.
+The MVP requirements and architecture baseline are approved. The application is not implemented yet.
 
 ## Planned technology direction
 
