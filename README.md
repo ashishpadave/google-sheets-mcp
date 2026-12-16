@@ -10,12 +10,14 @@ A model-independent Model Context Protocol (MCP) server that exposes a small, co
 
 Small teams often maintain contact records in Google Sheets because it is familiar, inexpensive and easy to share. However, finding and adding records through conversational AI requires a controlled integration that exposes useful operations without granting an AI client unrestricted spreadsheet access.
 
-This project explores a narrow, auditable MCP interface for searching and adding contacts in one explicitly configured Google Sheet.
+This project explores a narrow, auditable MCP interface for searching, adding and user-confirmed enrichment of contacts in one explicitly configured Google Sheet.
 
 ## MVP scope
 
 - Search contacts using a text query.
 - Add a contact after validating its fields.
+- Detect matching email addresses and present a field-by-field comparison before any duplicate-related change.
+- Enrich an existing contact only after explicit user confirmation; fill missing fields by default and require explicit selection to replace populated values.
 - Restrict the server to one configured spreadsheet and one configured worksheet.
 - Expose only explicitly implemented MCP tools.
 - Protect the remote MCP endpoint with bearer-token authentication and HTTPS in deployment.
@@ -24,6 +26,7 @@ This project explores a narrow, auditable MCP interface for searching and adding
 ## Explicit non-goals
 
 - Delete, bulk edit or arbitrary spreadsheet operations.
+- Silent duplicate merges or automatic overwrites.
 - General-purpose Google Drive browsing or file management.
 - Spreadsheet creation, formatting, formulas or chart management.
 - Multi-tenant account management or a user-facing CRM UI.
@@ -55,7 +58,7 @@ The server will use a dedicated Google identity with access only to the demonstr
 
 ## Current status
 
-No application functionality is implemented or verified yet. The repository currently contains project definition and requirements documentation only.
+No application functionality is implemented or verified yet. The proposed MCP tool surface is `search_contacts`, `add_contact` and `enhance_contact`. The repository currently contains project definition and requirements documentation only.
 
 ## Licence
 
