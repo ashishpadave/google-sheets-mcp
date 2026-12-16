@@ -192,6 +192,10 @@ The tool returns the updated record and the fields changed. It rejects stale pre
 - LLM orchestration or prompt management.
 - Billing, subscription management or a custom CRM UI.
 
-## 6. Traceability
+## 6. Operational limits
+
+Approved field lengths, dataset capacity, HTTP limits, rate limiting, timeout and retry policy are defined in [Operational Limits](operational-limits.md).
+
+## 7. Traceability
 
 Each requirement will be linked to one or more GitHub Issues. Issue closure requires test or review evidence demonstrating the relevant acceptance criteria.
