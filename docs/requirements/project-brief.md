@@ -2,7 +2,7 @@
 
 - **Project:** Google Sheets CRM MCP
 - **Repository:** `ashishpadave/google-sheets-mcp`
-- **Document status:** Draft for owner review
+- **Document status:** Approved — MVP 0.1
 - **Project classification:** Business Application POC / AI Engineering POC
 - **Delivery model:** Independent portfolio demonstration
 
@@ -87,9 +87,9 @@ The MVP is successful when:
 - A clean setup can be reproduced from the README without Claude API access.
 - A demonstration can be run with an MCP-compatible client; model/API costs are separate from server operation.
 
-## 7. Assumptions and decisions requiring owner review
+## 7. Approved MVP decisions
 
-The following are proposed for the MVP and should be confirmed before architecture is frozen:
+The following decisions form the approved MVP baseline:
 
 1. The initial data model and required contact fields.
 2. Search semantics: case-insensitive partial matching across name, email, phone and company; default 20 results, maximum 100.
