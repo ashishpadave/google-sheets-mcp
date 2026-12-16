@@ -37,6 +37,7 @@ This project explores a narrow, auditable MCP interface for searching, adding an
 - [Project brief and problem definition](docs/requirements/project-brief.md)
 - [Functional and non-functional requirements](docs/requirements/requirements.md)
 - [MVP acceptance criteria](docs/requirements/acceptance-criteria.md)
+- [Approved operational limits](docs/requirements/operational-limits.md)
 - [Proposed architecture](docs/architecture/architecture.md)
 - [Architecture decision records](docs/architecture/decisions/)
 
