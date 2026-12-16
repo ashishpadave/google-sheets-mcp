@@ -88,6 +88,18 @@ These criteria define observable outcomes for the approved initial release and a
 - [ ] A clean checkout can be configured and run using README instructions.
 - [ ] No Claude API or paid LLM API is required to build, test or run the server.
 
+## AC-10: Approved operational limits
+- [ ] Contact field length limits are enforced: name 200, email 254, phone 50, company 200 and notes 2,000 characters.
+- [ ] Search query length is limited to 200 characters.
+- [ ] The service supports no more than 5,000 contact rows and fails clearly above that limit.
+- [ ] Search defaults to 20 results and never returns more than 100.
+- [ ] HTTP request bodies larger than 32 KiB are rejected.
+- [ ] Process-local rate limiting enforces 60 requests per minute with burst capacity 10 per bearer token.
+- [ ] Google API calls have a 10-second timeout.
+- [ ] Only read-only calls receive bounded transient retries; append and update calls are never blindly retried.
+- [ ] User-provided text is written as literal values and cannot be interpreted as spreadsheet formulas.
+- [ ] Record fingerprint uses deterministic canonical serialization and changes when any included field changes.
+
 ## AC-09: Documentation and demonstration
 - [ ] README describes the problem, scope, architecture, setup and limitations.
 - [ ] Required environment variables and secret setup are documented with safe examples.
