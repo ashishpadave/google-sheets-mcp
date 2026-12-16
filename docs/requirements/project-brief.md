@@ -1,0 +1,124 @@
+# Project Brief: Google Sheets CRM MCP
+
+- **Project:** Google Sheets CRM MCP
+- **Repository:** `ashishpadave/google-sheets-mcp`
+- **Document status:** Draft for owner review
+- **Project classification:** Business Application POC / AI Engineering POC
+- **Delivery model:** Independent portfolio demonstration
+
+## 1. Problem statement
+
+Small businesses, freelancers and small operational teams frequently use Google Sheets as a lightweight contact register or basic CRM. The spreadsheet is accessible and familiar, but interacting with it through an AI assistant requires an integration layer.
+
+Giving an AI client broad spreadsheet or Drive access is unnecessarily powerful for a narrowly defined contact-management task. A safer integration should expose a small set of business-oriented tools, validate all inputs, restrict access to a designated spreadsheet and make failures understandable.
+
+**The problem this project addresses:** provide a controlled, model-independent MCP interface through which a compatible AI client can search and add contact records in one configured Google Sheet, without exposing unrestricted spreadsheet operations.
+
+## 2. Target users
+
+### Primary
+- A small business owner, freelancer or operator who maintains contacts in a Google Sheet.
+- A user of an MCP-compatible AI client who wants to find or add contacts conversationally.
+
+### Secondary
+- Developers evaluating how to build, secure, test and deploy a remote MCP server.
+- Technical reviewers assessing MCP protocol integration and Google API engineering.
+
+## 3. Example user workflows
+
+1. A user asks an AI client to find a contact by name, email, phone number or company. The client invokes `search_contacts`; the server searches the configured worksheet and returns matching records.
+2. A user asks the AI client to add a new contact. The client invokes `add_contact`; the server validates the fields, writes one record and returns a concise confirmation.
+3. A user provides incomplete or invalid contact information. The server rejects the request with a clear validation error and does not write a row.
+4. Google authentication, permissions or API access fails. The server returns a safe, actionable error without exposing credentials or internal details.
+
+## 4. Proposed contact data model
+
+The initial worksheet uses a documented header row:
+
+| Column | Meaning | Rule |
+|---|---|---|
+| `contact_id` | Server-generated stable identifier | Required; UUID |
+| `name` | Contact's display name | Required |
+| `email` | Email address | Optional; validated when present |
+| `phone` | Phone number | Optional |
+| `company` | Organisation | Optional |
+| `notes` | Non-sensitive context | Optional |
+| `created_at` | Creation timestamp | Server-generated UTC ISO 8601 |
+
+At least one of email or phone must be supplied in addition to the required name. The server owns `contact_id` and `created_at`; callers cannot override them.
+
+The first release assumes a single header row and a single configured worksheet. Header names and order must be validated rather than silently assuming arbitrary sheet layouts.
+
+## 5. MVP capabilities
+
+### Included
+- MCP server implementing the supported protocol and remote Streamable HTTP transport.
+- Authenticated remote endpoint.
+- One configured Google spreadsheet and worksheet.
+- `search_contacts` read operation.
+- `add_contact` single-record write operation.
+- Input validation and bounded result size.
+- Consistent tool result and error behavior.
+- Automated unit and integration tests.
+- Docker packaging and setup/deployment documentation.
+- Demonstration using synthetic contact data and an MCP-compatible client.
+
+### Excluded
+- Delete or update operations.
+- Bulk imports, exports or modifications.
+- Arbitrary spreadsheet IDs, worksheet selection or Google Drive search supplied by the caller.
+- Spreadsheet creation, formatting or formula editing.
+- Multi-user tenancy, per-user OAuth consent or a web administration UI.
+- LLM inference, prompt orchestration or model-provider integration inside the server.
+
+## 6. Success measures
+
+The MVP is successful when:
+- An MCP client can discover and invoke the two tools using the selected transport.
+- Search returns correct matching synthetic records within a bounded result limit.
+- Add writes one validated contact with server-generated metadata.
+- Invalid requests do not modify the spreadsheet.
+- Access is restricted to the configured spreadsheet and worksheet.
+- Unauthenticated requests are rejected.
+- Automated tests cover validation, normal behavior and important failure paths.
+- A clean setup can be reproduced from the README without Claude API access.
+- A demonstration can be run with an MCP-compatible client; model/API costs are separate from server operation.
+
+## 7. Assumptions and decisions requiring owner review
+
+The following are proposed for the MVP and should be confirmed before architecture is frozen:
+
+1. The initial data model and required contact fields.
+2. Search semantics: case-insensitive partial matching across name, email, phone and company.
+3. Duplicate handling: whether an exact email match should be rejected, warned about or allowed.
+4. Maximum search result count and default value.
+5. Whether the initial deployment is a local stdio server, remote Streamable HTTP server, or both. The current direction favours remote Streamable HTTP.
+6. Authentication model: one server-side bearer token for the demonstration plus a Google service identity restricted to the target sheet.
+7. Whether the public demo will use a shared synthetic dataset or require each user to configure their own sheet.
+
+These are explicit design decisions, not hidden implementation assumptions.
+
+## 8. Constraints
+
+- No Claude API dependency.
+- No credentials or private contact data in the public repository.
+- No unrestricted Google Drive or spreadsheet access.
+- No delete or bulk modification tools in the MVP.
+- Keep the service independently deployable and suitable for the portfolio's shared hosting approach.
+- Prefer low-cost infrastructure and Google API usage within applicable quotas.
+
+## 9. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Service account credentials exposed | Secret injection at runtime; no credential files committed |
+| MCP endpoint exposed publicly | HTTPS, bearer authentication, narrow tool surface and request limits |
+| Wrong spreadsheet layout | Validate configured worksheet headers at startup or before operations |
+| Duplicate contacts | Decide and implement explicit duplicate semantics; document concurrency limitation |
+| Google API quota or transient failure | Bounded retries only for safe operations, timeouts and clear errors |
+| Malicious or oversized tool input | Schema validation, length limits and bounded result counts |
+| AI client interprets tool output incorrectly | Stable structured output and explicit tool descriptions |
+
+## 10. Definition of project status
+
+This brief defines a proposed MVP. It does not indicate that any code, Google integration, authentication or deployment has been implemented.
