@@ -37,8 +37,10 @@ This project explores a narrow, auditable MCP interface for searching, adding an
 - [Project brief and problem definition](docs/requirements/project-brief.md)
 - [Functional and non-functional requirements](docs/requirements/requirements.md)
 - [MVP acceptance criteria](docs/requirements/acceptance-criteria.md)
+- [Proposed architecture](docs/architecture/architecture.md)
+- [Architecture decision records](docs/architecture/decisions/)
 
-Architecture and implementation documentation will be added after requirements review.
+The proposed architecture and initial decision records are available for owner review. They are not approved or implemented yet.
 
 ## Planned technology direction
 
