@@ -1,0 +1,37 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+*.tsbuildinfo
+
+# Wrangler local state (local Durable Object storage, caches)
+.wrangler/
+
+# Secrets and local environment (ADR-005: secrets live in a git-ignored .dev.vars)
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
+# Logs
+*.log
+npm-debug.log*
+
+# Test coverage
+coverage/
+
+# Python spike artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# Local editor and tool settings
+.claude/settings.local.json
+
+# OS files
+.DS_Store
+Thumbs.db

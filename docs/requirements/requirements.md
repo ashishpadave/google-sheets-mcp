@@ -3,6 +3,7 @@
 - **Status:** Approved — MVP 0.1
 - **Baseline:** MVP 0.1
 - **Related:** [Project Brief](project-brief.md)
+- **Revised:** 2026-12-22. Runtime, deployment and write-coordination requirements aligned with [ADR-004](../architecture/decisions/ADR-004-durable-object-write-coordinator.md) and [ADR-005](../architecture/decisions/ADR-005-typescript-cloudflare-workers.md). Functional behavior is unchanged.
 
 ## 1. Scope and terminology
 
@@ -13,10 +14,10 @@ The terms **MUST**, **SHOULD** and **MAY** indicate requirement priority.
 ## 2. Functional requirements
 
 ### FR-01: MCP server lifecycle
-- The application MUST start as an MCP server using the official MCP TypeScript SDK.
+- The application MUST run as an MCP server on Cloudflare Workers using the official MCP TypeScript SDK.
 - The remote deployment MUST expose the MCP Streamable HTTP transport.
-- The server MUST support MCP initialization, tool discovery and tool invocation according to the SDK/protocol version selected.
-- The server MUST shut down cleanly and release resources.
+- The server MUST support the MCP lifecycle, tool discovery and tool invocation as defined by the protocol versions supported by the selected SDK and the version negotiated with the client. Initialization behaviour MUST follow that negotiation; the implementation MUST NOT assume that an initialization handshake is always required or never required.
+- The server MUST NOT depend on process lifetime or in-memory state for correctness; Workers isolates may be created and evicted at any time.
 
 ### FR-02: Configured spreadsheet boundary
 - The server MUST read the spreadsheet ID and worksheet name from configuration.
@@ -77,14 +78,17 @@ The terms **MUST**, **SHOULD** and **MAY** indicate requirement priority.
 - Duplicate detection MUST NOT automatically merge, overwrite or append a second contact.
 - The MCP client SHOULD present the existing and proposed values and ask the user whether to enhance the existing record or cancel.
 - The client MUST NOT invoke `enhance_contact` until the user has explicitly confirmed the proposed changes.
-- The `enhance_contact` tool MUST require an explicit confirmation field set to true, a target `contact_id`, the expected opaque `record_version` value, and the field changes to apply.
+- The `enhance_contact` tool MUST require an explicit confirmation field set to true, a target `contact_id`, the `expected_record_version` value (the opaque SHA-256 `record_version` fingerprint returned in the preview), and the field changes to apply.
 - By default, enhancement MUST fill blank fields only. Replacing a populated field MUST require that field to be explicitly selected for replacement in the request.
 - The server MUST reject attempts to change `contact_id`, `created_at` or other server-managed fields.
 - The server MUST update `updated_at` after a successful enhancement.
 - If the contact has changed since the preview, the server MUST reject the stale update and require a fresh search/preview and confirmation. The comparison MUST use the record fingerprint, not only `updated_at`, because manual spreadsheet edits may leave timestamps unchanged.
 - The implementation MUST document that Google Sheets does not provide row-level compare-and-swap; the read/check/write sequence cannot guarantee atomicity against external edits or other application instances.
-- The MVP MUST run a single server instance and SHOULD serialize writes within that process. This is a mitigation, not a distributed concurrency guarantee.
-- After an ambiguous enhancement timeout, the server/client MUST reconcile by reading the contact and MUST NOT blindly retry the write.
+- All writes MUST be serialized through the single Durable Object write coordinator (ADR-004), which persists a minimal write journal. This is a mitigation, not a transactional guarantee.
+- After an ambiguous enhancement timeout, the server/client MUST reconcile by reading the contact and MUST NOT blindly retry the write. A write whose outcome cannot be established MUST remain unresolved and MUST block all subsequent writes. The unresolved state MUST NOT expire, MUST NOT be discarded automatically and MUST NOT be cleared silently after a restart; only an explicit operator action may resolve it (ADR-004).
+- Reconciliation of a `PENDING` journal entry, including one left by an interrupted operation, MUST use operation-specific evidence (for an add, the expected `contact_id` and payload; for an enhancement, the target contact and the intended field changes). It MUST set `SUCCEEDED` only on evidence of success, `FAILED` only on evidence of definite failure, and `UNRESOLVED` otherwise. The absence of a contact from a reconciliation read, or the passing of a waiting period, MUST NOT by itself be treated as evidence of failure.
+- Automatic reconciliation MUST NOT change the status of an `UNRESOLVED` entry. It MAY record observations for the operator.
+- An operator resolution MUST record the operator's identity, the resolution timestamp, the previous status, the new status, the resolution decision, and the reason or supporting evidence, and MUST include the operator's explicit acceptance of responsibility for the resolution. Resolution MUST NOT be exposed as an MCP tool or through the public endpoint authenticated only by the MCP bearer token. The resolution mechanism is designed in Milestone 2 and is not part of the MVP implementation.
 - If the user declines, the client MUST make no enhancement call and the spreadsheet MUST remain unchanged.
 - The server MUST NOT claim that MCP itself can verify a human's intent; the confirmation workflow is enforced through client behavior plus the explicit confirmation parameter and server-side constraints.
 
@@ -98,7 +102,7 @@ The server MUST use standard MCP protocol behavior through the official SDK and 
 
 ### NFR-03: Security
 - All external traffic MUST use HTTPS in public deployment.
-- Secrets MUST be injected at runtime and MUST NOT be committed, baked into images or printed in logs.
+- Secrets MUST be provided as Worker secrets (or a git-ignored local `.dev.vars` file) and MUST NOT be committed, placed in Wrangler configuration or deployed artifacts, or printed in logs.
 - Tool input MUST be validated at runtime.
 - The application MUST apply conservative request and payload limits.
 - The server MUST not expose arbitrary Google Drive or Sheets operations.
@@ -108,6 +112,8 @@ The server MUST use standard MCP protocol behavior through the official SDK and 
 - Retry behavior MUST be bounded and appropriate to operation semantics.
 - The server MUST return controlled errors when Google APIs are unavailable.
 - A failed validation or failed write MUST not be reported as successful.
+- The write coordinator's journal MUST survive Workers isolate restarts, Durable Object eviction and reactivation, and normal Worker deployments.
+- Normal deployments MUST preserve the Durable Object namespace and the coordinator's stable object identity, and MUST NOT introduce a new coordinator identity or namespace in a way that makes existing journal entries inaccessible. Namespace migrations and destructive storage changes MUST have an explicit migration plan and MUST be verified to preserve every `PENDING` and `UNRESOLVED` entry (ADR-004).
 
 ### NFR-05: Performance
 - Search MUST be bounded by a configurable maximum result count.
@@ -128,9 +134,9 @@ The server MUST use standard MCP protocol behavior through the official SDK and 
 - Tests MUST cover success, invalid input, authorization failure and upstream failure paths.
 
 ### NFR-08: Deployability
-- The application MUST provide a Docker build.
+- The application MUST run locally on the Workers runtime using Wrangler.
 - Local development and test instructions MUST be reproducible.
-- Public deployment MUST be independently deployable and compatible with the portfolio's shared HTTPS ingress architecture.
+- Public deployment, when approved, MUST be independently deployable as a Cloudflare Worker with its Durable Object, without Docker or additional infrastructure.
 - Deployment configuration MUST not assume another portfolio application is running.
 
 ## 4. Proposed tool contracts
@@ -174,7 +180,7 @@ Exact field length limits, maximum worksheet row count, Google API timeout and b
 
 Proposed input:
 - `contact_id`: existing record identifier.
-- `expected_record_version`: version/timestamp observed in the duplicate preview.
+- `expected_record_version`: the opaque SHA-256 `record_version` fingerprint returned in the duplicate preview, calculated from the contact ID, editable field values and `updated_at` ([Operational Limits](operational-limits.md), section 5). It is not a timestamp or a sequential version number.
 - `fill_fields`: values to write only where the current field is blank.
 - `replace_fields`: explicit field/value pairs selected by the user to replace populated values.
 - `confirm`: must be true.

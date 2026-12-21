@@ -1,6 +1,6 @@
 # ADR-003: Use Google Sheets as a bounded POC store with explicit consistency limitations
 
-- **Status:** Accepted
+- **Status:** Accepted; partially superseded by [ADR-004](ADR-004-durable-object-write-coordinator.md) (2026-12-22)
 - **Date:** 2026-12-17
 
 ## Context
@@ -25,3 +25,13 @@ Document that Google Sheets does not provide unique constraints or row-level com
 - Single-instance deployment is a deliberate MVP constraint.
 - Concurrent external edits can still race with the server's read/check/write sequence.
 - If stronger consistency, scale or multi-user writes become requirements, replace the persistence adapter with a transactional database rather than layering complex workarounds onto Sheets.
+
+## Amendment — 2026-12-22
+
+[ADR-004](ADR-004-durable-object-write-coordinator.md) supersedes the parts of this decision that assumed one application process:
+- "run one application instance";
+- the in-process write lock for add operations;
+- the in-process per-contact lock for enhancement;
+- the consequence "single-instance deployment is a deliberate MVP constraint".
+
+All writes are now serialized through one Durable Object with a persistent journal. The rest of this decision is retained unchanged: Google Sheets as the bounded store behind a repository adapter, the validated fixed header schema, the row bound, deterministic UUID v5 contact IDs from client idempotency keys, the SHA-256 record fingerprint for stale-preview detection, reconcile-by-reading after ambiguous timeouts with no blind retries, and the documented absence of unique constraints and row-level compare-and-swap. The text above is kept as originally recorded.

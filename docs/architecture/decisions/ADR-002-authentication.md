@@ -1,6 +1,6 @@
 # ADR-002: Use bearer-token authentication and a restricted Google service identity
 
-- **Status:** Accepted
+- **Status:** Accepted; secret storage amended by [ADR-005](ADR-005-typescript-cloudflare-workers.md) (2026-12-22)
 - **Date:** 2026-12-17
 
 ## Context
@@ -22,3 +22,7 @@ Use HTTPS at the public ingress. Do not implement per-user OAuth, tenant identit
 - The server cannot attribute actions to individual human users.
 - This is not suitable as a production multi-user authorization model.
 - Credentials must be provisioned and rotated operationally; they must never enter source control or Docker image layers.
+
+## Amendment — 2026-12-22
+
+The decision stands. Under [ADR-005](ADR-005-typescript-cloudflare-workers.md), the bearer token and Google service-account credentials are stored as Cloudflare Worker secrets, and locally in a git-ignored `.dev.vars` file. The reference to Docker image layers above becomes: credentials must never enter source control, Wrangler configuration files or deployed build artifacts. The service-account access token is obtained with a Web Crypto-signed JWT over `fetch`. The text above is kept as originally recorded.
