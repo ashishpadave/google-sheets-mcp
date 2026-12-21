@@ -2,68 +2,85 @@
 
 A model-independent Model Context Protocol (MCP) server that exposes a small, controlled set of contact-management operations backed by a designated Google Sheet.
 
-**Project status:** MVP 0.1 baseline approved — implementation not yet started.
+**Project status:** MVP 0.1 requirements approved. Implementation has not started.
 
-> This is an independent portfolio demonstration inspired by practical business workflows. It is not a client engagement.
+> Independent portfolio demonstration; not a client engagement.
 
 ## Problem
 
-Small teams often maintain contact records in Google Sheets because it is familiar, inexpensive and easy to share. However, finding and adding records through conversational AI requires a controlled integration that exposes useful operations without granting an AI client unrestricted spreadsheet access.
+Small teams often maintain contact records in Google Sheets. This project explores a controlled MCP interface that lets an MCP-compatible AI client search contacts, add contacts and propose user-confirmed enrichment without granting unrestricted spreadsheet access.
 
-This project explores a narrow, auditable MCP interface for searching, adding and user-confirmed enrichment of contacts in one explicitly configured Google Sheet.
+## MVP capabilities
 
-## MVP scope
+- `search_contacts`: case-insensitive partial search across name, email, phone and company.
+- `add_contact`: validate and add a contact; detect matching email addresses and return candidates/comparison details rather than silently merging.
+- `enhance_contact`: update an explicitly selected existing contact only after user confirmation, filling blank fields by default and requiring explicit selection to replace populated values.
+- Restrict access to one configured spreadsheet and worksheet.
+- Require bearer-token authentication at the remote MCP endpoint.
+- Keep the MCP server independent of any particular AI model or vendor.
 
-- Search contacts using a text query.
-- Add a contact after validating its fields.
-- Detect matching email addresses and present a field-by-field comparison before any duplicate-related change.
-- Enrich an existing contact only after explicit user confirmation; fill missing fields by default and require explicit selection to replace populated values.
-- Restrict the server to one configured spreadsheet and one configured worksheet.
-- Expose only explicitly implemented MCP tools.
-- Protect the remote MCP endpoint with bearer-token authentication and HTTPS in deployment.
-- Keep the MCP server independent of any particular model or AI vendor.
+## Hosting and technology direction
 
-## Explicit non-goals
+The deployment decision has changed from the original Node.js/Docker proposal.
 
-- Delete, bulk edit or arbitrary spreadsheet operations.
-- Silent duplicate merges or automatic overwrites.
-- General-purpose Google Drive browsing or file management.
-- Spreadsheet creation, formatting, formulas or chart management.
-- Multi-tenant account management or a user-facing CRM UI.
-- Dependence on Claude API or any paid LLM API.
+**Approved direction for the implementation:**
+- Python using Cloudflare's Python Workers runtime.
+- FastMCP / Python MCP SDK, subject to a compatibility spike.
+- MCP Streamable HTTP transport.
+- Cloudflare Workers with Durable Objects where required by the selected MCP integration/session model.
+- Google Sheets API using a dedicated service account.
+- Pytest for automated tests.
+- Cloudflare Workers Paid plan ($5/month base plan); usage beyond included allowances may incur additional charges.
 
-## Documentation
+The Worker will expose the public MCP endpoint. It will call Google Sheets directly; no laptop-hosted service, Cloudflare Tunnel, Caddy, Docker or PostgreSQL is planned for this POC.
 
-- [Project brief and problem definition](docs/requirements/project-brief.md)
-- [Functional and non-functional requirements](docs/requirements/requirements.md)
-- [MVP acceptance criteria](docs/requirements/acceptance-criteria.md)
-- [Approved operational limits](docs/requirements/operational-limits.md)
-- [Proposed architecture](docs/architecture/architecture.md)
-- [Architecture decision records](docs/architecture/decisions/)
+Illustrative deployment shape:
 
-The MVP requirements and architecture baseline are approved. The application is not implemented yet.
+```text
+MCP-compatible AI client
+        |
+        | HTTPS / MCP Streamable HTTP
+        v
+Cloudflare Worker
+        |
+        | MCP implementation / session handling
+        v
+Durable Object (if required by validated SDK/runtime design)
+        |
+        | Google Sheets API
+        v
+Configured Google Spreadsheet
+```
 
-## Planned technology direction
-
-- TypeScript and Node.js.
-- Official MCP TypeScript SDK.
-- Streamable HTTP transport for remote access.
-- Zod for runtime input validation.
-- Google Sheets API with a dedicated service identity.
-- Vitest for automated tests.
-- Docker for reproducible packaging and deployment.
-
-These are proposed choices, not implemented functionality.
+The exact Worker/Durable Object integration must be confirmed against the current Cloudflare Python MCP reference implementation before finalising the code structure. Durable Objects are stateful compute with storage, not a PostgreSQL replacement or the CRM data store.
 
 ## Security and demonstration data
 
-The server will use a dedicated Google identity with access only to the demonstration spreadsheet. Credentials and bearer tokens must never be committed. Public demonstrations will use synthetic contact records.
+- MCP bearer token stored as a Cloudflare secret.
+- Google service-account credentials stored as Worker secrets/bindings; never committed.
+- Share only the demonstration spreadsheet with the service account.
+- Spreadsheet ID and worksheet name are fixed server-side configuration.
+- Public demonstrations use synthetic contact records.
+- No LLM API key is required by the MCP server. The AI host/client supplies model interaction.
 
-## Current status
+## Documentation
 
-The MVP 0.1 requirements and architecture baseline are approved. No application functionality is implemented or verified yet.
+- [Project brief](docs/requirements/project-brief.md)
+- [Requirements](docs/requirements/requirements.md)
+- [Acceptance criteria](docs/requirements/acceptance-criteria.md)
+- [Operational limits](docs/requirements/operational-limits.md)
+- [Architecture](docs/architecture/architecture.md)
+- [Architecture decision records](docs/architecture/decisions/)
 
-Implementation tracking: [MVP 0.1 GitHub issue](https://github.com/ashishpadave/google-sheets-mcp/issues/1), with sequenced implementation issues #2–#12. The proposed MCP tool surface is `search_contacts`, `add_contact` and `enhance_contact`. The repository currently contains project definition and requirements documentation only.
+## Status and next steps
+
+The existing MVP requirements, tool contracts and Google Sheets consistency decisions remain the functional baseline. The hosting/runtime and implementation stack are being revised from TypeScript/Node.js/Docker to Python/Cloudflare Workers.
+
+Before implementation:
+1. Inspect the existing repository issues and update their technical assumptions.
+2. Validate Cloudflare Python Workers + FastMCP + Streamable HTTP + Durable Objects using the official reference implementation.
+3. Record the resulting architecture and implementation decisions in updated ADRs.
+4. Continue implementation in a dedicated project conversation using the handoff document.
 
 ## Licence
 
