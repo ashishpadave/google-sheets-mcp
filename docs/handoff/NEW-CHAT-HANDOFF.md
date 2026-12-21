@@ -1,5 +1,7 @@
 # New-chat handoff — Google Sheets CRM MCP
 
+> **Superseded (2026-12-22).** This handoff records the interim Python/Cloudflare Workers direction and is kept for history. The approved direction is TypeScript on Cloudflare Workers with a Durable Object write coordinator. See [ADR-005](../architecture/decisions/ADR-005-typescript-cloudflare-workers.md), [ADR-004](../architecture/decisions/ADR-004-durable-object-write-coordinator.md) and the [architecture](../architecture/architecture.md).
+
 **Repository:** https://github.com/ashishpadave/google-sheets-mcp  
 **Default branch:** `main`  
 **Status at handoff:** Requirements and initial architecture were approved for a Node.js/Docker design. The hosting and implementation stack have now been changed by owner decision. Application implementation has not started.

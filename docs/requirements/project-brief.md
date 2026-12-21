@@ -63,7 +63,7 @@ The first release assumes a single header row and a single configured worksheet.
 - Input validation and bounded result size.
 - Consistent tool result and error behavior.
 - Automated unit and integration tests.
-- Docker packaging and setup/deployment documentation.
+- Wrangler configuration for local Cloudflare Workers development, and setup/deployment documentation.
 - Demonstration using synthetic contact data and an MCP-compatible client.
 
 ### Excluded
@@ -98,6 +98,7 @@ The following decisions form the approved MVP baseline:
 5. Authentication: one server-side bearer token for the controlled demonstration plus a dedicated Google service identity restricted to the target sheet. This is not a multi-user authorization model.
 6. Add idempotency: require a client-generated UUID idempotency key and derive a stable contact ID so a retry can detect an earlier successful append.
 7. Deployment: one server instance because Google Sheets does not provide row-level compare-and-swap or unique constraints. In-process locking mitigates concurrent writes from this instance but does not guarantee atomicity against external edits.
+   *Revised 2026-12-22:* the server runs as a Cloudflare Worker and all writes are serialized through one Durable Object ([ADR-004](../architecture/decisions/ADR-004-durable-object-write-coordinator.md), [ADR-005](../architecture/decisions/ADR-005-typescript-cloudflare-workers.md)). This still does not guarantee atomicity against external edits.
 
 These are explicit design decisions, not hidden implementation assumptions.
 
