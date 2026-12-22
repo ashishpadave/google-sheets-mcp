@@ -3,20 +3,24 @@
  *
  * Routes:
  * - `/mcp`: MCP Streamable HTTP endpoint. Methods, content negotiation and
- *   protocol errors are handled by the MCP SDK.
+ *   protocol errors are handled by the MCP SDK. Tools use the configuration
+ *   in `env`.
  * - `GET /health`: liveness check. Touches no external service.
  */
-import { mcpHandler } from "../mcp/handler";
+import { handleMcpRequest } from "../mcp/handler";
 import { jsonResponse, methodNotAllowed, notFound } from "./responses";
 
 export const MCP_PATH = "/mcp";
 
-export async function handleRequest(request: Request): Promise<Response> {
+export async function handleRequest(
+  request: Request,
+  env: object,
+): Promise<Response> {
   const { pathname } = new URL(request.url);
 
   switch (pathname) {
     case MCP_PATH:
-      return mcpHandler.fetch(request);
+      return handleMcpRequest(request, env);
     case "/health":
       return request.method === "GET"
         ? jsonResponse(200, { status: "ok" })

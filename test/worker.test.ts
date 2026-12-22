@@ -1,5 +1,9 @@
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+// Loads the Worker's module graph while this file is imported. Otherwise the
+// first `exports.default` call loads it inside the first test, and under
+// parallel test load that can exceed the 5-second test timeout.
+import "../src/index";
 
 const BASE_URL = "http://localhost";
 

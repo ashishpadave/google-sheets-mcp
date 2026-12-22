@@ -359,6 +359,26 @@ describe("findById", () => {
     const error = await failure(repository.findById(A.contact_id));
     expect(error.reason).toBe("DUPLICATE_CONTACT_ID");
   });
+
+  it("fails on a malformed or over-capacity worksheet even when the ID is present", async () => {
+    const malformed = setup([
+      HEADER,
+      contactRow(A),
+      contactRow({ ...B, created_at: "yesterday" }),
+    ]);
+    const invalid = await failure(malformed.repository.findById(A.contact_id));
+    expect(invalid.reason).toBe("INVALID_CONTACT_ROW");
+    expect(invalid.row).toBe(3);
+
+    const rows: CellValue[][] = [HEADER, contactRow(A)];
+    for (let n = 0; n < 5_000; n++) {
+      rows.push(contactRow(testContact(n + 10)));
+    }
+    const over = setup(rows);
+    expect((await failure(over.repository.findById(A.contact_id))).reason).toBe(
+      "CAPACITY_EXCEEDED",
+    );
+  });
 });
 
 describe("append", () => {
