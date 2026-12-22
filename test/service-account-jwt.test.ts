@@ -40,7 +40,10 @@ async function sign(nowMs = NOW_MS): Promise<string> {
 
 describe("service-account JWT assertion", () => {
   it("has an RS256 JWT header", async () => {
-    expect(decodeJwt(await sign()).header).toEqual({ alg: "RS256", typ: "JWT" });
+    expect(decodeJwt(await sign()).header).toEqual({
+      alg: "RS256",
+      typ: "JWT",
+    });
   });
 
   it("carries Google's required claims, with the Sheets scope and token audience", async () => {
@@ -53,7 +56,9 @@ describe("service-account JWT assertion", () => {
       iat,
       exp: iat + 3600,
     });
-    expect(GOOGLE_SHEETS_SCOPE).toBe("https://www.googleapis.com/auth/spreadsheets");
+    expect(GOOGLE_SHEETS_SCOPE).toBe(
+      "https://www.googleapis.com/auth/spreadsheets",
+    );
     expect(GOOGLE_TOKEN_URL).toBe("https://oauth2.googleapis.com/token");
   });
 
@@ -79,14 +84,21 @@ describe("service-account JWT assertion", () => {
   });
 
   it("does not verify with a different key", async () => {
-    expect(await verifyJwtSignature(await sign(), otherAccount.publicKey)).toBe(false);
+    expect(await verifyJwtSignature(await sign(), otherAccount.publicKey)).toBe(
+      false,
+    );
   });
 
   it("does not verify once its claims are altered", async () => {
     const [header, , signature] = (await sign()).split(".");
     const forged = (await sign(NOW_MS + 60_000)).split(".")[1];
 
-    expect(await verifyJwtSignature(`${header}.${forged}.${signature}`, account.publicKey)).toBe(false);
+    expect(
+      await verifyJwtSignature(
+        `${header}.${forged}.${signature}`,
+        account.publicKey,
+      ),
+    ).toBe(false);
   });
 });
 
@@ -105,27 +117,41 @@ describe("importServiceAccountKey", () => {
   });
 
   it("accepts a PEM whose line breaks are escaped as \\n", async () => {
-    const key = await importServiceAccountKey(account.privateKeyPem.replace(/\n/g, "\\n"));
+    const key = await importServiceAccountKey(
+      account.privateKeyPem.replace(/\n/g, "\\n"),
+    );
 
     expect(key.type).toBe("private");
   });
 
   it.each([
     ["is not PEM", () => "not a key"],
-    ["is PKCS#1", () => account.privateKeyPem.replace(/PRIVATE KEY/g, "RSA PRIVATE KEY")],
-    ["holds bytes that are not a key", () => toPem(new Uint8Array(64).fill(7), "PRIVATE KEY")],
+    [
+      "is PKCS#1",
+      () => account.privateKeyPem.replace(/PRIVATE KEY/g, "RSA PRIVATE KEY"),
+    ],
+    [
+      "holds bytes that are not a key",
+      () => toPem(new Uint8Array(64).fill(7), "PRIVATE KEY"),
+    ],
     [
       "is truncated",
       () => {
         const body = pemBody(account.privateKeyPem);
-        return toPem(Uint8Array.from(atob(body), (c) => c.charCodeAt(0)).slice(0, 300), "PRIVATE KEY");
+        return toPem(
+          Uint8Array.from(atob(body), (c) => c.charCodeAt(0)).slice(0, 300),
+          "PRIVATE KEY",
+        );
       },
     ],
   ])("rejects a key that %s, without revealing it", async (_, pem) => {
     const error = await importServiceAccountKey(pem()).catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(GoogleAuthError);
-    expect(error).toMatchObject({ code: "CONFIGURATION_ERROR", reason: "INVALID_PRIVATE_KEY" });
+    expect(error).toMatchObject({
+      code: "CONFIGURATION_ERROR",
+      reason: "INVALID_PRIVATE_KEY",
+    });
     expectNoSecrets(error, [pemBody(account.privateKeyPem).slice(0, 64)]);
   });
 });

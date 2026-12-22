@@ -21,7 +21,10 @@
  */
 import type { ServiceAccountCredentials } from "../config/config";
 import { GoogleAuthError } from "./errors";
-import { createSignedAssertion, importServiceAccountKey } from "./service-account-jwt";
+import {
+  createSignedAssertion,
+  importServiceAccountKey,
+} from "./service-account-jwt";
 import {
   type AccessToken,
   type FetchFn,
@@ -75,7 +78,10 @@ export class GoogleAccessTokenProvider implements AccessTokenProvider {
   async getAccessToken(): Promise<string> {
     const nowMs = this.#now();
     const cached = this.#cached;
-    if (cached !== undefined && nowMs < cached.expiresAtMs - this.#refreshMarginMs) {
+    if (
+      cached !== undefined &&
+      nowMs < cached.expiresAtMs - this.#refreshMarginMs
+    ) {
       return cached.token;
     }
 
@@ -83,7 +89,10 @@ export class GoogleAccessTokenProvider implements AccessTokenProvider {
     if (exchange === undefined || nowMs >= exchange.deadlineMs) {
       exchange = this.#startExchange(nowMs);
     }
-    const token = await withDeadline(exchange.promise, exchange.deadlineMs - nowMs);
+    const token = await withDeadline(
+      exchange.promise,
+      exchange.deadlineMs - nowMs,
+    );
     return token.token;
   }
 
@@ -91,7 +100,10 @@ export class GoogleAccessTokenProvider implements AccessTokenProvider {
     const deadlineMs = nowMs + this.#timeoutMs;
     const promise = this.#exchange(deadlineMs).then(
       (token) => {
-        if (this.#cached === undefined || token.expiresAtMs >= this.#cached.expiresAtMs) {
+        if (
+          this.#cached === undefined ||
+          token.expiresAtMs >= this.#cached.expiresAtMs
+        ) {
           this.#cached = token;
         }
         if (this.#inFlight === exchange) {

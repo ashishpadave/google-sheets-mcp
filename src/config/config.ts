@@ -78,7 +78,8 @@ const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/;
 const BEARER_TOKEN = /^[A-Za-z0-9\-._~+/]+=*$/;
 const BEARER_TOKEN_MIN_LENGTH = 32;
 const BEARER_TOKEN_MAX_LENGTH = 512;
-const SERVICE_ACCOUNT_EMAIL = /^[^\s@]{1,64}@[a-z0-9.-]+\.gserviceaccount\.com$/;
+const SERVICE_ACCOUNT_EMAIL =
+  /^[^\s@]{1,64}@[a-z0-9.-]+\.gserviceaccount\.com$/;
 const SERVICE_ACCOUNT_JSON_MAX_LENGTH = 16 * 1024;
 
 type Validated<T> = { ok: true; value: T } | { ok: false; issue: ConfigIssue };
@@ -104,7 +105,9 @@ export function getConfig(env: object): AppConfig {
 /** Validates configuration without caching. Throws `ConfigurationError`. */
 export function parseConfig(env: object): AppConfig {
   const values = env as Readonly<Record<string, unknown>>;
-  const serviceAccount = parseServiceAccount(values[CONFIG_KEYS.serviceAccountJson]);
+  const serviceAccount = parseServiceAccount(
+    values[CONFIG_KEYS.serviceAccountJson],
+  );
   const spreadsheetId = parseSpreadsheetId(values[CONFIG_KEYS.spreadsheetId]);
   const sheetName = parseSheetName(values[CONFIG_KEYS.sheetName]);
   const mcpBearerToken = parseBearerToken(values[CONFIG_KEYS.mcpBearerToken]);
@@ -171,11 +174,17 @@ function parseServiceAccount(
     return invalid(key, 'field "type" must be "service_account"');
   }
   const clientEmail = fields["client_email"];
-  if (typeof clientEmail !== "string" || !SERVICE_ACCOUNT_EMAIL.test(clientEmail)) {
+  if (
+    typeof clientEmail !== "string" ||
+    !SERVICE_ACCOUNT_EMAIL.test(clientEmail)
+  ) {
     return invalid(key, 'field "client_email" must be a service-account email');
   }
   const privateKeyPem = fields["private_key"];
-  if (typeof privateKeyPem !== "string" || decodePkcs8Pem(privateKeyPem) === undefined) {
+  if (
+    typeof privateKeyPem !== "string" ||
+    decodePkcs8Pem(privateKeyPem) === undefined
+  ) {
     return invalid(key, 'field "private_key" must be a PKCS#8 PEM private key');
   }
 

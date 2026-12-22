@@ -1,4 +1,12 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { parseConfig } from "../src/config/config";
 import {
   GoogleAccessTokenProvider,
@@ -53,7 +61,9 @@ function provider(
     },
     fetch,
     now: () => clockMs,
-    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    ...(options.timeoutMs === undefined
+      ? {}
+      : { timeoutMs: options.timeoutMs }),
   });
 }
 
@@ -121,9 +131,9 @@ describe("GoogleAccessTokenProvider", () => {
 
     expect(await tokens.getAccessToken()).toBe("token-2");
     expect(requests).toHaveLength(2);
-    expect(decodeJwt(assertionOf(requests[1] as RecordedRequest)).claims["iat"]).toBe(
-      Math.floor(clockMs / 1000),
-    );
+    expect(
+      decodeJwt(assertionOf(requests[1] as RecordedRequest)).claims["iat"],
+    ).toBe(Math.floor(clockMs / 1000));
   });
 
   it("uses a token that is already near expiry when issued, but does not reuse it", async () => {
@@ -156,7 +166,9 @@ describe("GoogleAccessTokenProvider", () => {
     await tokens.getAccessToken();
     clockMs = START_MS + LIFETIME_S * 1000;
 
-    const results = await Promise.all(Array.from({ length: 10 }, () => tokens.getAccessToken()));
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () => tokens.getAccessToken()),
+    );
 
     expect(new Set(results)).toEqual(new Set(["token-2"]));
     expect(requests).toHaveLength(2);
@@ -178,7 +190,9 @@ describe("GoogleAccessTokenProvider", () => {
 
   it("fails every concurrent caller of a failed exchange, then recovers", async () => {
     const pending = gate();
-    const { fetch, requests } = mockFetch(pending.handler, () => tokenResponse("recovered"));
+    const { fetch, requests } = mockFetch(pending.handler, () =>
+      tokenResponse("recovered"),
+    );
     const tokens = provider(fetch);
 
     const callers = Array.from({ length: 5 }, () =>
@@ -189,7 +203,10 @@ describe("GoogleAccessTokenProvider", () => {
 
     for (const error of await Promise.all(callers)) {
       expect(error).toBeInstanceOf(GoogleAuthError);
-      expect(error).toMatchObject({ reason: "TOKEN_REQUEST_REJECTED", oauthError: "invalid_grant" });
+      expect(error).toMatchObject({
+        reason: "TOKEN_REQUEST_REJECTED",
+        oauthError: "invalid_grant",
+      });
     }
     expect(await tokens.getAccessToken()).toBe("recovered");
     expect(requests).toHaveLength(2);
@@ -205,7 +222,9 @@ describe("GoogleAccessTokenProvider", () => {
     await tokens.getAccessToken();
     clockMs = START_MS + LIFETIME_S * 1000;
 
-    await expect(tokens.getAccessToken()).rejects.toBeInstanceOf(GoogleAuthError);
+    await expect(tokens.getAccessToken()).rejects.toBeInstanceOf(
+      GoogleAuthError,
+    );
     expect(await tokens.getAccessToken()).toBe("token-3");
     expect(requests).toHaveLength(3);
   });
@@ -231,14 +250,18 @@ describe("GoogleAccessTokenProvider", () => {
   it("aborts the token request at the time limit", async () => {
     const { fetch } = mockFetch(pendingUntilAborted);
 
-    await expect(provider(fetch, { timeoutMs: 30 }).getAccessToken()).rejects.toMatchObject({
+    await expect(
+      provider(fetch, { timeoutMs: 30 }).getAccessToken(),
+    ).rejects.toMatchObject({
       reason: "TOKEN_REQUEST_TIMEOUT",
     });
   });
 
   it("reports an unusable private key without calling Google, and retries the import", async () => {
     const { fetch, requests } = mockFetch(() => tokenResponse("never"));
-    const tokens = provider(fetch, { privateKeyPem: toPem(new Uint8Array(64), "PRIVATE KEY") });
+    const tokens = provider(fetch, {
+      privateKeyPem: toPem(new Uint8Array(64), "PRIVATE KEY"),
+    });
 
     for (let attempt = 0; attempt < 2; attempt++) {
       await expect(tokens.getAccessToken()).rejects.toMatchObject({
@@ -250,11 +273,16 @@ describe("GoogleAccessTokenProvider", () => {
   });
 
   it("never exposes the key, assertion or access token in its errors", async () => {
-    const { fetch, requests } = mockFetch(
-      () => jsonResponse(400, { error: "invalid_grant", error_description: "details" }),
+    const { fetch, requests } = mockFetch(() =>
+      jsonResponse(400, {
+        error: "invalid_grant",
+        error_description: "details",
+      }),
     );
 
-    const error = await provider(fetch).getAccessToken().catch((e: unknown) => e);
+    const error = await provider(fetch)
+      .getAccessToken()
+      .catch((e: unknown) => e);
 
     expectNoSecrets(error, [
       pemBody(account.privateKeyPem).slice(0, 64),
@@ -276,6 +304,8 @@ describe("getIsolateAccessTokenProvider", () => {
     const first = getIsolateAccessTokenProvider(credentials);
 
     expect(getIsolateAccessTokenProvider(credentials)).toBe(first);
-    expect(getIsolateAccessTokenProvider(parseConfig(env).serviceAccount)).not.toBe(first);
+    expect(
+      getIsolateAccessTokenProvider(parseConfig(env).serviceAccount),
+    ).not.toBe(first);
   });
 });

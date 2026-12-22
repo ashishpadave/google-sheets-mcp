@@ -59,7 +59,8 @@ const MESSAGES: Record<GoogleAuthErrorReason, string> = {
   TOKEN_ENDPOINT_ERROR: "Google's token endpoint returned an error.",
   TOKEN_ENDPOINT_UNREACHABLE: "Google's token endpoint could not be reached.",
   TOKEN_REQUEST_TIMEOUT: "Google's token endpoint did not answer in time.",
-  INVALID_TOKEN_RESPONSE: "Google's token endpoint returned an invalid response.",
+  INVALID_TOKEN_RESPONSE:
+    "Google's token endpoint returned an invalid response.",
 };
 
 export interface GoogleAuthErrorDetails {
@@ -75,7 +76,10 @@ export class GoogleAuthError extends Error {
   readonly status: number | undefined;
   readonly oauthError: OAuthErrorName | undefined;
 
-  constructor(reason: GoogleAuthErrorReason, details: GoogleAuthErrorDetails = {}) {
+  constructor(
+    reason: GoogleAuthErrorReason,
+    details: GoogleAuthErrorDetails = {},
+  ) {
     super(MESSAGES[reason]);
     this.name = "GoogleAuthError";
     this.code = CODES[reason];

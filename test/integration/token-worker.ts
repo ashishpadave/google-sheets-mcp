@@ -18,7 +18,9 @@ export default {
       return new Response("not found", { status: 404 });
     }
     try {
-      const provider = getIsolateAccessTokenProvider(getConfig(env).serviceAccount);
+      const provider = getIsolateAccessTokenProvider(
+        getConfig(env).serviceAccount,
+      );
       return Response.json({ token: await provider.getAccessToken() });
     } catch (error) {
       if (error instanceof GoogleAuthError) {

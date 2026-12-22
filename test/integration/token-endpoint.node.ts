@@ -40,12 +40,18 @@ export function createTokenEndpointMock() {
 
   function verifyAssertion(assertion: string): boolean {
     const [header, claims, signature] = assertion.split(".");
-    if (header === undefined || claims === undefined || signature === undefined) {
+    if (
+      header === undefined ||
+      claims === undefined ||
+      signature === undefined
+    ) {
       return false;
     }
     const verifier = createVerify("RSA-SHA256");
     verifier.update(`${header}.${claims}`);
-    const decoded = JSON.parse(Buffer.from(claims, "base64url").toString("utf8"));
+    const decoded = JSON.parse(
+      Buffer.from(claims, "base64url").toString("utf8"),
+    );
     return (
       verifier.verify(publicKey, Buffer.from(signature, "base64url")) &&
       decoded.iss === clientEmail &&
@@ -81,7 +87,8 @@ export function createTokenEndpointMock() {
     const form = new URLSearchParams(await request.text());
     const assertion = form.get("assertion") ?? "";
     if (
-      form.get("grant_type") !== "urn:ietf:params:oauth:grant-type:jwt-bearer" ||
+      form.get("grant_type") !==
+        "urn:ietf:params:oauth:grant-type:jwt-bearer" ||
       !verifyAssertion(assertion)
     ) {
       stats.invalidAssertions++;

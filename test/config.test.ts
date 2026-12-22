@@ -73,7 +73,10 @@ describe("parseConfig with valid configuration", () => {
     const escaped = account.privateKeyPem.replace(/\n/g, "\\n");
     const env = {
       ...validEnv,
-      GOOGLE_SERVICE_ACCOUNT_JSON: serviceAccountJson({ ...account, privateKeyPem: escaped }),
+      GOOGLE_SERVICE_ACCOUNT_JSON: serviceAccountJson({
+        ...account,
+        privateKeyPem: escaped,
+      }),
     };
 
     expect(parseConfig(env).serviceAccount.privateKeyPem).toBe(escaped);
@@ -115,21 +118,45 @@ describe("parseConfig with malformed configuration", () => {
     ["a JSON array", () => "[]"],
     ["a JSON string", () => JSON.stringify("service_account")],
     ["not a string", () => 42],
-    ["the wrong type", () => serviceAccountJson(account, { type: "authorized_user" })],
-    ["no client_email", () => serviceAccountJson(account, { client_email: undefined })],
-    ["a non-service-account email", () => serviceAccountJson(account, { client_email: "someone@gmail.com" })],
-    ["no private_key", () => serviceAccountJson(account, { private_key: undefined })],
-    ["a private_key that is not PEM", () => serviceAccountJson(account, { private_key: "not a key" })],
+    [
+      "the wrong type",
+      () => serviceAccountJson(account, { type: "authorized_user" }),
+    ],
+    [
+      "no client_email",
+      () => serviceAccountJson(account, { client_email: undefined }),
+    ],
+    [
+      "a non-service-account email",
+      () => serviceAccountJson(account, { client_email: "someone@gmail.com" }),
+    ],
+    [
+      "no private_key",
+      () => serviceAccountJson(account, { private_key: undefined }),
+    ],
+    [
+      "a private_key that is not PEM",
+      () => serviceAccountJson(account, { private_key: "not a key" }),
+    ],
     [
       "a PKCS#1 private key",
       () =>
         serviceAccountJson(account, {
-          private_key: account.privateKeyPem.replace(/PRIVATE KEY/g, "RSA PRIVATE KEY"),
+          private_key: account.privateKeyPem.replace(
+            /PRIVATE KEY/g,
+            "RSA PRIVATE KEY",
+          ),
         }),
     ],
     [
       "a private key with invalid base64",
-      () => serviceAccountJson(account, { private_key: toPem(new Uint8Array(3), "PRIVATE KEY").replace("AAAA", "A*AA") }),
+      () =>
+        serviceAccountJson(account, {
+          private_key: toPem(new Uint8Array(3), "PRIVATE KEY").replace(
+            "AAAA",
+            "A*AA",
+          ),
+        }),
     ],
     ["an oversized value", () => "x".repeat(16 * 1024 + 1)],
   ];
@@ -137,7 +164,10 @@ describe("parseConfig with malformed configuration", () => {
   it.each(invalidServiceAccounts)(
     "rejects GOOGLE_SERVICE_ACCOUNT_JSON that is %s",
     (_, value) => {
-      const error = configError({ ...validEnv, GOOGLE_SERVICE_ACCOUNT_JSON: value() });
+      const error = configError({
+        ...validEnv,
+        GOOGLE_SERVICE_ACCOUNT_JSON: value(),
+      });
 
       expect(error.issues).toHaveLength(1);
       expect(error.issues[0]).toMatchObject({
@@ -157,7 +187,10 @@ describe("parseConfig with malformed configuration", () => {
     const error = configError({ ...validEnv, GOOGLE_SPREADSHEET_ID: value });
 
     expect(error.issues).toEqual([
-      expect.objectContaining({ key: "GOOGLE_SPREADSHEET_ID", problem: "invalid" }),
+      expect.objectContaining({
+        key: "GOOGLE_SPREADSHEET_ID",
+        problem: "invalid",
+      }),
     ]);
   });
 
@@ -178,7 +211,9 @@ describe("parseConfig with malformed configuration", () => {
     const sheetName = "Contacts ".repeat(11).padEnd(100, "x");
     expect(sheetName).toHaveLength(100);
 
-    expect(parseConfig({ ...validEnv, GOOGLE_SHEET_NAME: sheetName }).sheetName).toBe(sheetName);
+    expect(
+      parseConfig({ ...validEnv, GOOGLE_SHEET_NAME: sheetName }).sheetName,
+    ).toBe(sheetName);
   });
 
   it.each([
@@ -198,7 +233,9 @@ describe("parseConfig with malformed configuration", () => {
   it("accepts a bearer token of exactly 32 characters", () => {
     const token = "a".repeat(32);
 
-    expect(parseConfig({ ...validEnv, MCP_BEARER_TOKEN: token }).mcpBearerToken).toBe(token);
+    expect(
+      parseConfig({ ...validEnv, MCP_BEARER_TOKEN: token }).mcpBearerToken,
+    ).toBe(token);
   });
 
   it("never puts configured values in the error", () => {
@@ -236,7 +273,10 @@ describe("getConfig", () => {
   });
 
   it("does not cache a failure", () => {
-    const env: Record<string, unknown> = { ...validEnv, GOOGLE_SHEET_NAME: undefined };
+    const env: Record<string, unknown> = {
+      ...validEnv,
+      GOOGLE_SHEET_NAME: undefined,
+    };
 
     expect(() => getConfig(env)).toThrow(ConfigurationError);
     env["GOOGLE_SHEET_NAME"] = "Contacts";

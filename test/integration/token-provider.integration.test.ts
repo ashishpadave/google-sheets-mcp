@@ -24,8 +24,12 @@ async function control(path: string): Promise<Record<string, number>> {
   return response.json();
 }
 
-async function concurrentTokenRequests(): Promise<{ status: number; body: Record<string, string> }[]> {
-  const responses = await Promise.all(Array.from({ length: CONCURRENT_REQUESTS }, () => worker()));
+async function concurrentTokenRequests(): Promise<
+  { status: number; body: Record<string, string> }[]
+> {
+  const responses = await Promise.all(
+    Array.from({ length: CONCURRENT_REQUESTS }, () => worker()),
+  );
   return Promise.all(
     responses.map(async (response) => ({
       status: response.status,
@@ -42,7 +46,10 @@ it("concurrent Worker requests share one in-flight exchange, recover from failur
   await control("/fail?count=1");
   const failed = await concurrentTokenRequests();
   expect(failed).toEqual(
-    Array(CONCURRENT_REQUESTS).fill({ status: 502, body: { error: "TOKEN_ENDPOINT_ERROR" } }),
+    Array(CONCURRENT_REQUESTS).fill({
+      status: 502,
+      body: { error: "TOKEN_ENDPOINT_ERROR" },
+    }),
   );
   expect(await control("/stats")).toEqual({
     exchanges: 1,
@@ -54,9 +61,15 @@ it("concurrent Worker requests share one in-flight exchange, recover from failur
   // exchange and all succeed with its token.
   const succeeded = await concurrentTokenRequests();
   expect(succeeded).toEqual(
-    Array(CONCURRENT_REQUESTS).fill({ status: 200, body: { token: "integration-token-2" } }),
+    Array(CONCURRENT_REQUESTS).fill({
+      status: 200,
+      body: { token: "integration-token-2" },
+    }),
   );
-  expect(await control("/stats")).toMatchObject({ exchanges: 2, invalidAssertions: 0 });
+  expect(await control("/stats")).toMatchObject({
+    exchanges: 2,
+    invalidAssertions: 0,
+  });
 
   // Phase 3: later requests reuse the cached token without an exchange.
   const reused = await concurrentTokenRequests();

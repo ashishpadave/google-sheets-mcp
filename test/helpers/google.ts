@@ -6,7 +6,8 @@
  */
 import { expect, vi } from "vitest";
 
-export const TEST_CLIENT_EMAIL = "crm-test@example-project.iam.gserviceaccount.com";
+export const TEST_CLIENT_EMAIL =
+  "crm-test@example-project.iam.gserviceaccount.com";
 
 export interface TestServiceAccount {
   readonly clientEmail: string;
@@ -25,7 +26,10 @@ export async function createTestServiceAccount(): Promise<TestServiceAccount> {
     true,
     ["sign", "verify"],
   )) as CryptoKeyPair;
-  const der = (await crypto.subtle.exportKey("pkcs8", pair.privateKey)) as ArrayBuffer;
+  const der = (await crypto.subtle.exportKey(
+    "pkcs8",
+    pair.privateKey,
+  )) as ArrayBuffer;
   return {
     clientEmail: TEST_CLIENT_EMAIL,
     privateKeyPem: toPem(new Uint8Array(der), "PRIVATE KEY"),
@@ -94,7 +98,10 @@ export function base64UrlDecode(text: string): Uint8Array {
   return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
 
-export function verifyJwtSignature(jwt: string, publicKey: CryptoKey): Promise<boolean> {
+export function verifyJwtSignature(
+  jwt: string,
+  publicKey: CryptoKey,
+): Promise<boolean> {
   const { signingInput, signature } = decodeJwt(jwt);
   return crypto.subtle.verify(
     "RSASSA-PKCS1-v1_5",
@@ -111,10 +118,7 @@ export function jsonResponse(status: number, body: unknown): Response {
   });
 }
 
-export function tokenResponse(
-  accessToken: string,
-  expiresIn = 3599,
-): Response {
+export function tokenResponse(accessToken: string, expiresIn = 3599): Response {
   return jsonResponse(200, {
     access_token: accessToken,
     expires_in: expiresIn,
@@ -138,7 +142,8 @@ export function mockFetch(
   const fn = vi.fn(async (url: string, init: RequestInit) => {
     const request = { url, init };
     requests.push(request);
-    const handler = handlers[Math.min(requests.length - 1, handlers.length - 1)];
+    const handler =
+      handlers[Math.min(requests.length - 1, handlers.length - 1)];
     if (handler === undefined) {
       throw new Error("no handler");
     }
@@ -148,7 +153,9 @@ export function mockFetch(
 }
 
 /** A fetch that never answers, unless its signal aborts. */
-export function pendingUntilAborted(request: RecordedRequest): Promise<Response> {
+export function pendingUntilAborted(
+  request: RecordedRequest,
+): Promise<Response> {
   return new Promise((_, reject) => {
     request.init.signal?.addEventListener("abort", () => {
       reject(request.init.signal?.reason);
@@ -157,7 +164,10 @@ export function pendingUntilAborted(request: RecordedRequest): Promise<Response>
 }
 
 /** Asserts that none of `secrets` appears anywhere in an error's text. */
-export function expectNoSecrets(error: unknown, secrets: readonly string[]): void {
+export function expectNoSecrets(
+  error: unknown,
+  secrets: readonly string[],
+): void {
   const views = [
     String(error),
     error instanceof Error ? error.message : "",
@@ -173,7 +183,14 @@ export function expectNoSecrets(error: unknown, secrets: readonly string[]): voi
   }
 }
 
-const CONSOLE_METHODS = ["log", "info", "warn", "error", "debug", "trace"] as const;
+const CONSOLE_METHODS = [
+  "log",
+  "info",
+  "warn",
+  "error",
+  "debug",
+  "trace",
+] as const;
 
 /** Spies on every console method; call `expectNoConsoleOutput` afterwards. */
 export function spyOnConsole() {
@@ -182,7 +199,9 @@ export function spyOnConsole() {
   );
 }
 
-export function expectNoConsoleOutput(spies: ReturnType<typeof spyOnConsole>): void {
+export function expectNoConsoleOutput(
+  spies: ReturnType<typeof spyOnConsole>,
+): void {
   for (const spy of spies) {
     expect(spy).not.toHaveBeenCalled();
   }

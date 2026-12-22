@@ -9,7 +9,11 @@
  * The result holds plain values only, and the response body is fully read
  * here, so the result can be shared with other requests in the isolate.
  */
-import { GoogleAuthError, KNOWN_OAUTH_ERRORS, type OAuthErrorName } from "./errors";
+import {
+  GoogleAuthError,
+  KNOWN_OAUTH_ERRORS,
+  type OAuthErrorName,
+} from "./errors";
 import { GOOGLE_TOKEN_URL } from "./service-account-jwt";
 
 /** Approved Google API timeout (operational limits, section 4). */

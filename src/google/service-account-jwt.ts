@@ -13,7 +13,8 @@ import { decodePkcs8Pem } from "./pem";
 export const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 
 /** Read and write access to spreadsheets shared with the service account. */
-export const GOOGLE_SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets";
+export const GOOGLE_SHEETS_SCOPE =
+  "https://www.googleapis.com/auth/spreadsheets";
 
 /** Assertion lifetime: Google's maximum of one hour. */
 export const ASSERTION_LIFETIME_SECONDS = 3600;
@@ -103,5 +104,8 @@ export function base64UrlEncode(bytes: Uint8Array): string {
   for (const byte of bytes) {
     binary += String.fromCharCode(byte);
   }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 }
