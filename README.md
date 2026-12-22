@@ -2,7 +2,7 @@
 
 A model-independent Model Context Protocol (MCP) server that exposes a small, controlled set of contact-management operations backed by a designated Google Sheet.
 
-**Project status:** MVP 0.1 requirements approved; TypeScript/Cloudflare Workers architecture approved 2026-12-22. Implementation has started: the Worker foundation, a stateless MCP endpoint, configuration validation and Google service-account authentication are in place, with no CRM tools yet (see [Development](#development)).
+**Project status:** MVP 0.1 requirements approved; TypeScript/Cloudflare Workers architecture approved 2026-12-22. Implementation has started: the Worker foundation, a stateless MCP endpoint, configuration validation, Google service-account authentication, the contact domain model and the Google Sheets repository adapter are in place, with no CRM tools yet (see [Development](#development)).
 
 > Independent portfolio demonstration; not a client engagement.
 
@@ -153,6 +153,29 @@ Failures raise a `GoogleAuthError`, with a `code` from the architecture's error 
 - **Contact IDs.** `deriveContactId(idempotencyKey)` returns the UUID v5 of the idempotency key (lowercase text form) in the application namespace **`9b2ded98-2489-4f9a-93de-83818c7a0a9f`** (`CONTACT_ID_NAMESPACE`). This value must never change: stored IDs were derived with it, and a retried add must derive the same ID to find a contact it already appended (ADR-003).
 - **Record version.** `generateRecordVersion(contact)` is SHA-256, as 64 lowercase hex digits, of the UTF-8 bytes of `JSON.stringify` over `contact_id`, `name`, `email`, `phone`, `company`, `notes`, `updated_at`, in that order ([operational limits, section 5](docs/requirements/operational-limits.md#5-record-version-fingerprint)). `created_at`, row numbers and formatting are excluded. It detects stale previews; it is not an authorization credential.
 
+### Google Sheets contact repository
+
+Application code reaches contacts only through the `ContactRepository` port in [`src/application/contacts/`](src/application/contacts/contact-repository.ts): `findAll`, `findById`, `append` and `update`. The port carries no Google types, ranges or row numbers, and a Biome rule stops `src/application/` from importing Google, Sheets or transport code. [`src/sheets/`](src/sheets/) implements it against the Sheets API v4 with `fetch`; no Google client library is used. Nothing calls it yet: the CRM tools and the write coordinator arrive in later issues.
+
+**Worksheet contract.** The configured worksheet's row 1 must be exactly `contact_id`, `name`, `email`, `phone`, `company`, `notes`, `created_at`, `updated_at`, in columns A to H, with nothing after column H. Contacts start at row 2. The adapter checks that the worksheet exists (as a grid sheet, title matched exactly) and that the header is exact. A missing, extra, renamed, reordered or differently cased header fails with `SHEET_SCHEMA_MISMATCH` (`HEADER_MISMATCH`). The adapter never creates, repairs or reorders a worksheet. To set one up, type the eight headers into row 1 by hand.
+
+**Reading rows.** Cells are read raw (`valueRenderOption=FORMULA`): strings as stored, never formatted values or computed formula results. Omitted trailing cells become `""`, and rows that are entirely blank are skipped. Every other row must already be a canonical contact under the domain's `contactSchema`. Nothing is trimmed, lowercased or repaired, and a number or boolean cell is rejected. Each read checks every row, so one malformed row, a duplicated `contact_id` or more than 5,000 contacts fails the whole operation with a `SHEET_SCHEMA_MISMATCH` data-integrity error (`INVALID_CONTACT_ROW`, `DUPLICATE_CONTACT_ID`, `CAPACITY_EXCEEDED`). The error names the row and the failing fields, never the values. Columns A to H are read to the last row with data, so an over-capacity sheet is detected, not truncated. `record_version` is neither read nor written.
+
+**Writes.** `append` adds one row of the eight values after the table (`values.append`, `valueInputOption=RAW`, `insertDataOption=INSERT_ROWS`). `update` finds the single row holding the ID and overwrites that row's A:H (`values.update`, `RAW`). RAW input stores every value as a literal string, so text such as `=SUM(A1)` is never evaluated. Both validate the contact first. `update` also rejects a contact whose ID differs from the target (`VALIDATION_ERROR`), a missing contact (`CONTACT_NOT_FOUND`) and a duplicated ID. Rows are located by a fresh read just before the write. The adapter does not coordinate writers: under ADR-004 all writes will go through the write coordinator.
+
+**Time limits, retries and errors.** Every request has the approved 10-second timeout. The time limit covers obtaining the access token as well as the request itself, so a slow token refresh cannot extend it.
+
+- **Reads.** Metadata and values reads are retried at most twice, after a network failure, a timeout, or HTTP 429, 500, 502, 503 or 504. All attempts of one read share a single 10-second budget, access-token time included. A valid `Retry-After` is honoured when it fits in that budget; otherwise the rate-limit error is returned. Validation, permission, not-found and contract errors are not retried.
+- **Writes.** Append and update are sent once and never retried. Once the request has been sent, a timeout, a lost connection or a 5xx answer sets `outcomeUnknown: true` on the error: the write may have been applied, and the caller must reconcile by re-reading. Any other failure, including running out of time while obtaining the access token, means the write was not applied.
+- **Errors.** Failures are `ContactRepositoryError`s, with a `code` from the architecture's error model and a specific `reason`. Messages are fixed text. Google's response bodies, access tokens and contact values are never included, and nothing is logged.
+
+**Validation cache.** Each isolate keeps one repository per configuration (`getIsolateContactRepository`), and it remembers a successful worksheet check, so later operations skip the metadata (worksheet existence) request. That is all it saves, and correctness never depends on it:
+
+- Every operation reads row 1 again and checks the header before it returns data or writes. Reads and `update` fetch it with the data; `append` reads it just before appending.
+- A worksheet deleted after the check makes that range request fail, so nothing is written.
+- Any failure clears the cache, and failures are never cached.
+- A new isolate checks again.
+
 ### Test and check
 
 ```sh
@@ -167,7 +190,8 @@ npm run check       # generated types up to date + format:check + lint + typeche
 - Google authentication tests generate a throwaway RSA key with Web Crypto on each run and answer token requests with a mock `fetch`. They verify the JWT's signature, check that no secret reaches an error, and fail if anything is written to the console.
 - A second Vitest project, `auth-integration`, sends concurrent requests to a test-only Worker entry ([`test/integration/token-worker.ts`](test/integration/token-worker.ts)) in the same workerd isolate. Its global `fetch` reaches a Node.js mock of Google's token endpoint (Miniflare's outbound service), which verifies the assertion. The test checks that concurrent requests share one exchange, that a failure is not cached, and that later requests reuse the token. `wrangler.jsonc` still points at `src/index.ts`.
 - Contact domain tests ([`test/domain/`](test/domain/)) cover each schema, field boundary, business invariant and normalization rule. Expected contact IDs and record versions are fixed values computed independently with Node.js `crypto`, so a change to the namespace or the serialization fails the tests.
-- [Biome](https://biomejs.dev/) formats and lints TypeScript and JSON ([`biome.json`](biome.json)). It uses Biome's recommended rules, with one exception: `useLiteralKeys` is off, because it conflicts with TypeScript's `noPropertyAccessFromIndexSignature`. An override restricts imports in `src/domain/` to `zod`, `uuid` and the domain's own modules. Markdown, the generated types file and `spikes/` are excluded.
+- Sheets repository tests ([`test/sheets/`](test/sheets/)) run the adapter against an in-memory fake of the four Sheets API calls ([`test/helpers/sheets.ts`](test/helpers/sheets.ts)) and against scripted `fetch` responses. They cover the header contract, row mapping, blank and malformed rows, duplicate IDs, the 5,000-contact boundary, request URLs, A1 ranges, authorization headers, RAW payloads, timeouts, read retries and `Retry-After`, and that writes are sent once. They also check that a failed contract check or malformed data sends no write, and that no token or contact value reaches an error.
+- [Biome](https://biomejs.dev/) formats and lints TypeScript and JSON ([`biome.json`](biome.json)). It uses Biome's recommended rules, with one exception: `useLiteralKeys` is off, because it conflicts with TypeScript's `noPropertyAccessFromIndexSignature`. An override restricts imports in `src/domain/` to `zod`, `uuid` and the domain's own modules, and another keeps `src/application/` from importing `google/`, `sheets/`, `mcp/` or `http/` code. Markdown, the generated types file and `spikes/` are excluded.
 - **Worker code cannot use Node.js-only APIs.** `tsconfig.json` checks `src/` against the generated `workerd` runtime types only, so `node:*` modules, `process` and `Buffer` fail to compile. The `nodejs_compat` flag is not enabled. Note that recent `workerd` releases expose some `node:*` modules even without it, so the type check is the guard. Tests and `vitest.config.ts` have their own configs ([`test/tsconfig.json`](test/tsconfig.json), [`tsconfig.node.json`](tsconfig.node.json)).
 - [`worker-configuration.d.ts`](worker-configuration.d.ts) is generated. After changing `wrangler.jsonc`, run `npm run types` and commit the result. `npm run check` fails if the file is out of date.
 
@@ -185,15 +209,19 @@ src/
                       token exchange, per-isolate access-token provider, errors
   domain/contacts/    Contact model, Zod schemas, normalization, contact IDs and
                       record-version fingerprint; no infrastructure dependencies
+  application/contacts/
+                      ContactRepository port and ContactRepositoryError
+  sheets/             Google Sheets adapter: worksheet contract and row mapping,
+                      Sheets API client (timeouts, read retries), repository
 test/                 Vitest tests, run in workerd (helpers/ holds test fixtures;
                       integration/ holds the cross-request auth test; domain/
-                      holds the contact domain tests)
+                      holds the contact domain tests; sheets/ the adapter tests)
 biome.json            Biome formatting and lint configuration
 wrangler.jsonc        Wrangler configuration (local development; no bindings)
 .dev.vars.example     Placeholder local configuration; copy to .dev.vars
 ```
 
-Transport (`http/`, `mcp/handler.ts`) is kept apart from MCP server definition (`mcp/server.ts`). Configuration (`config/`) and Google authentication (`google/`) are independent of both, and nothing in the request path uses them yet. Application logic and the Sheets adapter will live in their own modules as later issues add them.
+Transport (`http/`, `mcp/handler.ts`) is kept apart from MCP server definition (`mcp/server.ts`). Configuration (`config/`), Google authentication (`google/`) and the Sheets adapter (`sheets/`) are independent of both, and nothing in the request path uses them yet. The adapter depends on the application's port (`application/`), never the other way round. Application services will live in `application/` as later issues add them.
 
 ### Deployment
 
@@ -216,7 +244,9 @@ The MVP requirements, tool contracts and Google Sheets consistency rules remain 
 
 Milestone 1 is in progress. The TypeScript Worker foundation ([#16](https://github.com/ashishpadave/google-sheets-mcp/issues/16)) provides the project tooling, local `wrangler dev` execution, tests in the Workers runtime and a stateless MCP endpoint with no tools. Configuration validation and Google service-account authentication ([#20](https://github.com/ashishpadave/google-sheets-mcp/issues/20)) are implemented and unit-tested, and not yet used by any route. The contact domain model, validation and canonicalization ([#22](https://github.com/ashishpadave/google-sheets-mcp/issues/22)) are implemented and unit-tested, and not yet used by any tool.
 
-Next: the CRM tools, endpoint authentication and the Google Sheets adapter, each in its own issue, built on this foundation.
+Milestone 2 has started. The contact repository port and the Google Sheets adapter ([#24](https://github.com/ashishpadave/google-sheets-mcp/issues/24)) are implemented and tested against a mocked Sheets API, and not yet used by any tool.
+
+Next: the write coordinator, the CRM tools and endpoint authentication, each in its own issue, built on this foundation.
 
 ## Licence
 
