@@ -75,7 +75,12 @@ async function connect(
   repository: () => ContactRepository,
   era: Era = "modern",
 ): Promise<Client> {
-  const handle = createMcpRequestHandler({ contactRepository: repository });
+  const handle = createMcpRequestHandler({
+    contactRepository: repository,
+    contactWriter: () => {
+      throw new Error("search must not use the write coordinator");
+    },
+  });
   return connectTo((input, init) => handle(new Request(input, init)), era);
 }
 
