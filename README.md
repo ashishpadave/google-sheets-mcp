@@ -2,7 +2,7 @@
 
 A model-independent Model Context Protocol (MCP) server that exposes a small, controlled set of contact-management operations backed by a designated Google Sheet.
 
-**Project status:** MVP 0.1 requirements approved; TypeScript/Cloudflare Workers architecture approved 2026-12-22. Implementation has started: the Worker foundation, a stateless MCP endpoint, configuration validation, Google service-account authentication, the contact domain model and the Google Sheets repository adapter are in place, with no CRM tools yet (see [Development](#development)).
+**Project status:** MVP 0.1 requirements approved; TypeScript/Cloudflare Workers architecture approved 2026-12-22. Implementation has started: the Worker foundation, a stateless MCP endpoint, configuration validation, Google service-account authentication, the contact domain model, the Google Sheets repository adapter and the write journal model are in place, with no CRM tools yet (see [Development](#development)).
 
 > Independent portfolio demonstration; not a client engagement.
 
@@ -176,6 +176,35 @@ Application code reaches contacts only through the `ContactRepository` port in [
 - Any failure clears the cache, and failures are never cached.
 - A new isolate checks again.
 
+### Write journal model
+
+[`src/domain/journal/`](src/domain/journal/) defines the write coordinator's journal entries and their status rules ([ADR-004](docs/architecture/decisions/ADR-004-durable-object-write-coordinator.md#persistent-minimal-journal)). It is the contract only, in pure TypeScript and Zod: no Durable Object storage, queue, Sheets call, reconciliation or resolution tooling. Those arrive with the write coordinator.
+
+**Entry.** One entry per write operation. Every entry has `operation_id` (lowercase UUID), `operation_type` (`add` or `enhance`), `status`, `contact_id`, `payload_hash`, `created_at`, `updated_at`, `attempt_count`, `observations` and `resolution`. An `add` entry also requires `idempotency_key` (lowercase UUID) and must not have an expected fingerprint. An `enhance` entry requires `expected_record_version`, the expected post-write fingerprint, and must not have an idempotency key. Unknown keys are rejected, so an entry cannot hold contact field values, credentials or tokens.
+
+**Representation.** The schemas validate stored records and do not normalize.
+
+- Hashes and fingerprints are SHA-256 as 64 lowercase hex digits, the `record_version` representation. How the payload hash is computed is defined with the write coordinator.
+- Timestamps are ISO 8601 UTC ending in `Z`, as for contacts. `updated_at`, observation times and the resolution time must not be before `created_at`, compared as instants.
+- `attempt_count` is a non-negative integer.
+- Text is trimmed, non-blank, free of control characters (line breaks are allowed in a resolution's `reason`) and bounded: operator ID and decision 200 characters, reason 2,000, observation summary 500 (`JOURNAL_TEXT_LIMITS`). These bounds are implementation choices, not approved input limits.
+
+**Reconciliation observations** record what a re-read saw: `observed_at`, `contact_found`, `observed_record_version` (present exactly when the contact was found) and a short `summary`. They are diagnostics for the operator. They never change an entry's status, and they are a different shape from a resolution.
+
+**Operator resolution record.** `operator_id`, `resolved_at`, `previous_status` (always `UNRESOLVED`), `new_status` (`SUCCEEDED` or `FAILED`), `decision`, `reason` and `responsibility_accepted`, which must be the literal `true`. All are required. `resolution` is `null` except on a `SUCCEEDED` or `FAILED` entry an operator resolved, and then its `new_status` equals the entry's status. `decision` is free text, as ADR-004 describes it by example only.
+
+**Status transitions.** `validateStatusTransition(from, to, resolution?)` is a pure function returning `{ ok: true }` or `{ ok: false, reason }`:
+
+| From | To | Resolution |
+|---|---|---|
+| (new, `null`) | `PENDING` | must be absent |
+| `PENDING` | `SUCCEEDED`, `FAILED`, `UNRESOLVED` | must be absent |
+| `UNRESOLVED` | `SUCCEEDED`, `FAILED` | required, complete, `new_status` equal to the target |
+
+Every other transition is refused. `SUCCEEDED` and `FAILED` are final (`FINAL_STATUS`), and no status moves to itself. A missing, incomplete or mismatched resolution is refused (`RESOLUTION_REQUIRED`, `RESOLUTION_INVALID`, `RESOLUTION_STATUS_MISMATCH`), and so is a resolution supplied for a coordinator transition (`RESOLUTION_NOT_PERMITTED`). An observation passed as a resolution is invalid. So an `UNRESOLVED` entry can never move automatically.
+
+Retention and pruning, storage keys, the "never sent" record and the evidence rules for reconciliation are not part of this model. ADR-004 assigns them to the write coordinator's implementation.
+
 ### Test and check
 
 ```sh
@@ -190,8 +219,9 @@ npm run check       # generated types up to date + format:check + lint + typeche
 - Google authentication tests generate a throwaway RSA key with Web Crypto on each run and answer token requests with a mock `fetch`. They verify the JWT's signature, check that no secret reaches an error, and fail if anything is written to the console.
 - A second Vitest project, `auth-integration`, sends concurrent requests to a test-only Worker entry ([`test/integration/token-worker.ts`](test/integration/token-worker.ts)) in the same workerd isolate. Its global `fetch` reaches a Node.js mock of Google's token endpoint (Miniflare's outbound service), which verifies the assertion. The test checks that concurrent requests share one exchange, that a failure is not cached, and that later requests reuse the token. `wrangler.jsonc` still points at `src/index.ts`.
 - Contact domain tests ([`test/domain/`](test/domain/)) cover each schema, field boundary, business invariant and normalization rule. Expected contact IDs and record versions are fixed values computed independently with Node.js `crypto`, so a change to the namespace or the serialization fails the tests.
+- Write journal tests ([`test/domain/journal.*.test.ts`](test/domain/)) cover valid and invalid add and enhancement entries, hash, timestamp and attempt-count validation, observations, every resolution-record field, and every pair of statuses (permitted and prohibited, with and without a resolution).
 - Sheets repository tests ([`test/sheets/`](test/sheets/)) run the adapter against an in-memory fake of the four Sheets API calls ([`test/helpers/sheets.ts`](test/helpers/sheets.ts)) and against scripted `fetch` responses. They cover the header contract, row mapping, blank and malformed rows, duplicate IDs, the 5,000-contact boundary, request URLs, A1 ranges, authorization headers, RAW payloads, timeouts, read retries and `Retry-After`, and that writes are sent once. They also check that a failed contract check or malformed data sends no write, and that no token or contact value reaches an error.
-- [Biome](https://biomejs.dev/) formats and lints TypeScript and JSON ([`biome.json`](biome.json)). It uses Biome's recommended rules, with one exception: `useLiteralKeys` is off, because it conflicts with TypeScript's `noPropertyAccessFromIndexSignature`. An override restricts imports in `src/domain/` to `zod`, `uuid` and the domain's own modules, and another keeps `src/application/` from importing `google/`, `sheets/`, `mcp/` or `http/` code. Markdown, the generated types file and `spikes/` are excluded.
+- [Biome](https://biomejs.dev/) formats and lints TypeScript and JSON ([`biome.json`](biome.json)). It uses Biome's recommended rules, with one exception: `useLiteralKeys` is off, because it conflicts with TypeScript's `noPropertyAccessFromIndexSignature`. An override restricts imports in `src/domain/` to `zod`, `uuid`, the module's own folder and the contact domain's index (`../contacts`, which the journal reuses for IDs, timestamps and text checks), and another keeps `src/application/` from importing `google/`, `sheets/`, `mcp/` or `http/` code. Markdown, the generated types file and `spikes/` are excluded.
 - **Worker code cannot use Node.js-only APIs.** `tsconfig.json` checks `src/` against the generated `workerd` runtime types only, so `node:*` modules, `process` and `Buffer` fail to compile. The `nodejs_compat` flag is not enabled. Note that recent `workerd` releases expose some `node:*` modules even without it, so the type check is the guard. Tests and `vitest.config.ts` have their own configs ([`test/tsconfig.json`](test/tsconfig.json), [`tsconfig.node.json`](tsconfig.node.json)).
 - [`worker-configuration.d.ts`](worker-configuration.d.ts) is generated. After changing `wrangler.jsonc`, run `npm run types` and commit the result. `npm run check` fails if the file is out of date.
 
@@ -209,6 +239,8 @@ src/
                       token exchange, per-isolate access-token provider, errors
   domain/contacts/    Contact model, Zod schemas, normalization, contact IDs and
                       record-version fingerprint; no infrastructure dependencies
+  domain/journal/     Write journal entry model, schemas and status-transition
+                      rules (ADR-004); no storage or execution
   application/contacts/
                       ContactRepository port and ContactRepositoryError
   sheets/             Google Sheets adapter: worksheet contract and row mapping,
@@ -246,7 +278,9 @@ Milestone 1 is in progress. The TypeScript Worker foundation ([#16](https://gith
 
 Milestone 2 has started. The contact repository port and the Google Sheets adapter ([#24](https://github.com/ashishpadave/google-sheets-mcp/issues/24)) are implemented and tested against a mocked Sheets API, and not yet used by any tool.
 
-Next: the write coordinator, the CRM tools and endpoint authentication, each in its own issue, built on this foundation.
+Milestone 3 has started. The write journal model and its status-transition rules ([#26](https://github.com/ashishpadave/google-sheets-mcp/issues/26)) are defined and unit-tested. Nothing persists or uses them yet.
+
+Next: the rest of the write coordinator (storage, queue, write execution and reconciliation), the CRM tools and endpoint authentication, each in its own issue, built on this foundation.
 
 ## Licence
 
