@@ -41,12 +41,6 @@ export class MemoryJournalStore implements JournalStore {
     this.puts.push(structuredClone(copy));
   }
 
-  async delete(operationIds: readonly string[]): Promise<void> {
-    for (const id of operationIds) {
-      this.entries.delete(id);
-    }
-  }
-
   only(): JournalEntry {
     const all = [...this.entries.values()];
     if (all.length !== 1) {
@@ -66,7 +60,11 @@ export type AppendBehaviour =
   /** Not applied, and the answer was lost (timeout). */
   | "ambiguous-not-applied"
   /** Applied, then an unexpected non-repository error. */
-  | "throw-unknown";
+  | "throw-unknown"
+  /** Sent and applied, then the coordinator dies: the call never settles. */
+  | "interrupt-applied"
+  /** Sent but not applied, then the coordinator dies: never settles. */
+  | "interrupt-not-applied";
 
 /**
  * A scripted in-memory repository. `appendBehaviours` is consumed one per
@@ -79,6 +77,8 @@ export class ScriptedRepository implements ContactRepository {
   beforeAppend: (contact: Contact) => Promise<void> | void = () => undefined;
   /** Set to make every read fail with an upstream error. */
   failReads = false;
+  /** Called when an `interrupt-*` append reaches its interruption point. */
+  onInterrupt: () => void = () => undefined;
   readonly append = vi.fn(async (contact: Contact) => {
     await this.beforeAppend(contact);
     const behaviour = this.appendBehaviours.shift() ?? "succeed";
@@ -100,6 +100,13 @@ export class ScriptedRepository implements ContactRepository {
       case "throw-unknown":
         this.contacts.push(structuredClone(contact));
         throw new TypeError("unexpected");
+      case "interrupt-applied":
+        this.contacts.push(structuredClone(contact));
+        this.onInterrupt();
+        return NEVER;
+      case "interrupt-not-applied":
+        this.onInterrupt();
+        return NEVER;
     }
   });
   readonly update = vi.fn(async () => {
@@ -122,6 +129,32 @@ export class ScriptedRepository implements ContactRepository {
   }
 }
 
+/** A promise that never settles: the code awaiting it has stopped for good. */
+const NEVER = new Promise<never>(() => undefined);
+
+/**
+ * Wraps a journal store to simulate the coordinator dying right after a
+ * durable write: once `inner.put` has completed for an entry matching
+ * `interruptAfter`, `onInterrupt` is called and the `put` never settles, so
+ * the coordinator that issued it never takes another step.
+ */
+export function interruptingJournalStore(
+  inner: JournalStore,
+  interruptAfter: (entry: JournalEntry) => boolean,
+  onInterrupt: () => void,
+): JournalStore {
+  return {
+    list: () => inner.list(),
+    put: async (entry) => {
+      await inner.put(entry);
+      if (interruptAfter(entry)) {
+        onInterrupt();
+        return NEVER;
+      }
+    },
+  };
+}
+
 /** A fake clock that advances one second on every reading. */
 export function steppingClock(start = "2026-12-23T10:00:00.000Z"): () => Date {
   let ms = Date.parse(start);
@@ -132,28 +165,25 @@ export function steppingClock(start = "2026-12-23T10:00:00.000Z"): () => Date {
   };
 }
 
-/** Sequential lowercase operation IDs. */
-export function sequentialIds(): () => string {
+/** Sequential lowercase operation IDs; `prefix` is 8 hex digits. */
+export function sequentialIds(prefix = "00000000"): () => string {
   let n = 0;
   return () => {
     n += 1;
-    return `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
+    return `${prefix}-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
   };
 }
 
 export function newCoordinator(
   journal: JournalStore,
   repository: ContactRepository,
-  options: { now?: () => Date; retentionMs?: number } = {},
+  options: { now?: () => Date; newOperationId?: () => string } = {},
 ): ContactWriteCoordinator {
   return new ContactWriteCoordinator({
     journal,
     repository,
     now: options.now ?? steppingClock(),
-    newOperationId: sequentialIds(),
-    ...(options.retentionMs === undefined
-      ? {}
-      : { retentionMs: options.retentionMs }),
+    newOperationId: options.newOperationId ?? sequentialIds(),
   });
 }
 

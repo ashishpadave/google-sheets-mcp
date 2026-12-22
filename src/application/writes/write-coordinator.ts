@@ -16,16 +16,15 @@
  * 2. rejects the write with `WRITE_UNRESOLVED` if any entry is `UNRESOLVED`;
  * 3. reconciles every `PENDING` entry, oldest first, and rejects the write
  *    with `WRITE_UNRESOLVED` unless each becomes `SUCCEEDED` or `FAILED`;
- * 4. prunes eligible entries (`journal-retention.ts`);
- * 5. journals the new operation as `PENDING` with `attempt_count` 0, durably;
- * 6. at the dispatch boundary, durably records `attempt_count` 1, then calls
+ * 4. journals the new operation as `PENDING` with `attempt_count` 0, durably;
+ * 5. at the dispatch boundary, durably records `attempt_count` 1, then calls
  *    the repository write exactly once;
- * 7. records the outcome: `SUCCEEDED` for success, `FAILED` for a definite
+ * 6. records the outcome: `SUCCEEDED` for success, `FAILED` for a definite
  *    rejection, and for an ambiguous outcome it reconciles immediately.
  *
  * Contact creation business rules (idempotent replay, duplicate email
  * detection) are not implemented here yet; they belong in the same critical
- * section, between steps 4 and 5, and arrive with `add_contact`.
+ * section, between steps 3 and 4, and arrive with `add_contact`.
  *
  * Never sent. `attempt_count` 0 on a `PENDING` entry is the durable record,
  * written before dispatch, that the request was never sent: the coordinator
@@ -42,10 +41,16 @@
  * entry stays `PENDING` (no evidence was gathered either way), the write
  * that needed it is rejected with `WRITE_UNRESOLVED`, and reconciliation
  * runs again before the next write. A `PENDING` entry therefore blocks
- * writes exactly as an `UNRESOLVED` one does until it is reconciled.
+ * writes exactly as an `UNRESOLVED` one does until it is reconciled (owner
+ * decision on PR #38). This applies only to a failed read: a read that
+ * succeeds but cannot establish success always gives `UNRESOLVED`.
  *
  * `UNRESOLVED` entries are never changed, pruned or cleared here. Only an
  * operator resolution, which is not implemented, can move them.
+ *
+ * Retention. No entry is pruned, of any status: a retention period and
+ * pruning rule for automatic `SUCCEEDED` and `FAILED` entries await owner
+ * approval (issue #34). Until then the journal keeps every entry.
  */
 import {
   type Contact,
@@ -68,10 +73,6 @@ import {
   ContactRepositoryError,
   type ContactRepositoryErrorCode,
 } from "../contacts/contact-repository";
-import {
-  JOURNAL_RETENTION_MS,
-  selectPrunableEntries,
-} from "./journal-retention";
 import type { JournalStore } from "./journal-store";
 import { SerialQueue } from "./serial-queue";
 
@@ -114,8 +115,6 @@ export interface WriteCoordinatorOptions {
   readonly now?: () => Date;
   /** New operation IDs, lowercase UUIDs. Defaults to `crypto.randomUUID`. */
   readonly newOperationId?: () => string;
-  /** Retention of automatic `SUCCEEDED`/`FAILED` entries. */
-  readonly retentionMs?: number;
 }
 
 /** Fixed, value-free descriptions for reconciliation observations. */
@@ -135,7 +134,6 @@ export class ContactWriteCoordinator {
   readonly #repository: ContactRepository;
   readonly #now: () => Date;
   readonly #newOperationId: () => string;
-  readonly #retentionMs: number;
   readonly #queue = new SerialQueue();
 
   constructor(options: WriteCoordinatorOptions) {
@@ -144,7 +142,6 @@ export class ContactWriteCoordinator {
     this.#now = options.now ?? (() => new Date());
     this.#newOperationId =
       options.newOperationId ?? (() => crypto.randomUUID());
-    this.#retentionMs = options.retentionMs ?? JOURNAL_RETENTION_MS;
   }
 
   /**
@@ -215,7 +212,7 @@ export class ContactWriteCoordinator {
   }
 
   /**
-   * Steps 1 to 4 of every write. Returns the rejection when an earlier
+   * Steps 1 to 3 of every write. Returns the rejection when an earlier
    * operation is unresolved, or `null` when the write may proceed.
    */
   async #prepareForWrite(): Promise<WriteResult | null> {
@@ -235,14 +232,6 @@ export class ContactWriteCoordinator {
       if (status !== "SUCCEEDED" && status !== "FAILED") {
         return { ok: false, code: "WRITE_UNRESOLVED" };
       }
-    }
-    const prunable = selectPrunableEntries(
-      entries,
-      this.#now().getTime(),
-      this.#retentionMs,
-    );
-    if (prunable.length > 0) {
-      await this.#journal.delete(prunable);
     }
     return null;
   }

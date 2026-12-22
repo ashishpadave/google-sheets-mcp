@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { selectPrunableEntries } from "../../src/application/writes/journal-retention";
 import { SerialQueue } from "../../src/application/writes/serial-queue";
-import {
-  type AddContactWrite,
-  ContactWriteCoordinator,
-} from "../../src/application/writes/write-coordinator";
+import type { AddContactWrite } from "../../src/application/writes/write-coordinator";
 import { deriveContactId } from "../../src/domain/contacts";
 import {
   hashAddPayload,
@@ -16,9 +12,12 @@ import {
   MemoryJournalStore,
   newCoordinator,
   ScriptedRepository,
-  sequentialIds,
   steppingClock,
 } from "../helpers/coordinator";
+import {
+  INTERRUPTION_CASES,
+  runInterruptionCase,
+} from "../helpers/interruption";
 import { testContact } from "../helpers/sheets";
 
 /** A valid add for contact `n`, with a distinct idempotency key. */
@@ -401,6 +400,47 @@ describe("ContactWriteCoordinator: ambiguous outcomes", () => {
     expect(repository.append).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["the append landed", true, "SUCCEEDED", true],
+    ["the contact is still absent", false, "UNRESOLVED", false],
+  ] as const)(
+    "after a failed reconciliation read, a later successful read decides it: %s",
+    async (_label, landed, status, proceeds) => {
+      const journal = new MemoryJournalStore();
+      const repository = new ScriptedRepository();
+      const write = addWrite(1);
+      repository.appendBehaviours = [
+        landed ? "ambiguous-applied" : "ambiguous-not-applied",
+      ];
+      repository.failReads = true;
+      const coordinator = newCoordinator(journal, repository);
+
+      await coordinator.add(write);
+      // A failed read gathered no evidence: still PENDING, no observation.
+      expect(journal.only()).toMatchObject({
+        status: "PENDING",
+        observations: [],
+      });
+
+      repository.failReads = false;
+      const next = await coordinator.add(addWrite(2));
+
+      const entry = journal.entries.get("00000000-0000-4000-8000-000000000001");
+      expect(entry?.status).toBe(status);
+      expect(entry?.observations).toHaveLength(1);
+      expect(next.ok).toBe(proceeds);
+      if (!proceeds) {
+        expect(next).toEqual({ ok: false, code: "WRITE_UNRESOLVED" });
+      }
+      // Reconciliation only read: the ambiguous append was never resent.
+      expect(
+        repository.append.mock.calls.filter(
+          ([contact]) => contact.contact_id === write.contact.contact_id,
+        ),
+      ).toHaveLength(1);
+    },
+  );
+
   it("delayed write: a later landing never changes the UNRESOLVED status", async () => {
     const journal = new MemoryJournalStore();
     const repository = new ScriptedRepository();
@@ -569,12 +609,12 @@ describe("ContactWriteCoordinator: interrupted operations and restart", () => {
 });
 
 describe("ContactWriteCoordinator: retention", () => {
-  const DAY = 24 * 60 * 60 * 1000;
-
-  it("prunes only old automatic SUCCEEDED and FAILED entries", async () => {
+  it("never prunes journal entries of any status, however old", async () => {
+    // No retention policy is approved yet (issue #34): every entry is kept.
+    const journal = new MemoryJournalStore();
+    const repository = new ScriptedRepository();
+    const old = "2020-01-01T00:00:00.000Z";
     const write = addWrite(9);
-    const old = "2026-11-01T00:00:00.000Z";
-    const recent = "2026-12-22T00:00:00.000Z";
     const resolution = {
       operator_id: "operator@example.com",
       resolved_at: old,
@@ -584,82 +624,44 @@ describe("ContactWriteCoordinator: retention", () => {
       reason: "Row present with matching values.",
       responsibility_accepted: true,
     } as const;
-    const entries = await Promise.all([
-      storedEntry(write, {
-        operation_id: "30000000-0000-4000-8000-000000000001",
-        status: "SUCCEEDED",
-        created_at: old,
-        updated_at: old,
-      }),
-      storedEntry(write, {
-        operation_id: "30000000-0000-4000-8000-000000000002",
-        status: "FAILED",
-        created_at: old,
-        updated_at: old,
-      }),
-      storedEntry(write, {
-        operation_id: "30000000-0000-4000-8000-000000000003",
-        status: "SUCCEEDED",
-        created_at: recent,
-        updated_at: recent,
-      }),
-      storedEntry(write, {
-        operation_id: "30000000-0000-4000-8000-000000000004",
-        status: "UNRESOLVED",
-        created_at: old,
-        updated_at: old,
-      }),
-      storedEntry(write, {
-        operation_id: "30000000-0000-4000-8000-000000000005",
-        status: "PENDING",
-        created_at: old,
-        updated_at: old,
-      }),
-      storedEntry(write, {
-        operation_id: "30000000-0000-4000-8000-000000000006",
-        status: "SUCCEEDED",
-        created_at: old,
-        updated_at: old,
-        resolution,
-      }),
-    ]);
+    for (const [n, status, extra] of [
+      [1, "SUCCEEDED", {}],
+      [2, "FAILED", {}],
+      [3, "SUCCEEDED", { resolution }],
+    ] as const) {
+      await journal.put(
+        await storedEntry(write, {
+          operation_id: `30000000-0000-4000-8000-00000000000${n}`,
+          status,
+          created_at: old,
+          updated_at: old,
+          ...extra,
+        }),
+      );
+    }
+    const before = await journal.list();
 
-    expect(
-      selectPrunableEntries(
-        entries,
-        Date.parse("2026-12-23T00:00:00.000Z"),
-        30 * DAY,
-      ),
-    ).toEqual([
-      "30000000-0000-4000-8000-000000000001",
-      "30000000-0000-4000-8000-000000000002",
-    ]);
-  });
-
-  it("prunes eligible entries during a write and keeps the new one", async () => {
-    const journal = new MemoryJournalStore();
-    const repository = new ScriptedRepository();
-    const old = "2026-10-01T00:00:00.000Z";
-    await journal.put(
-      await storedEntry(addWrite(9), {
-        status: "SUCCEEDED",
-        created_at: old,
-        updated_at: old,
-      }),
-    );
-
-    const result = await new ContactWriteCoordinator({
-      journal,
-      repository,
-      now: steppingClock(),
-      newOperationId: sequentialIds(),
-    }).add(addWrite(1));
+    const result = await newCoordinator(journal, repository).add(addWrite(1));
 
     expect(result.ok).toBe(true);
-    expect([...journal.entries.keys()]).toEqual([
-      "00000000-0000-4000-8000-000000000001",
-    ]);
+    expect(journal.entries.size).toBe(4);
+    for (const entry of before) {
+      expect(journal.entries.get(entry.operation_id)).toEqual(entry);
+    }
   });
+});
+
+describe("ContactWriteCoordinator: failure injection", () => {
+  it.each(INTERRUPTION_CASES)(
+    "recovers an add interrupted $name before any new write",
+    (testCase) => {
+      const store = new MemoryJournalStore();
+      return runInterruptionCase(testCase, {
+        withStore: (fn) => fn(store),
+        restart: async () => undefined,
+      });
+    },
+  );
 });
 
 describe("ContactWriteCoordinator: journal content", () => {

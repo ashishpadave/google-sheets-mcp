@@ -1,11 +1,15 @@
 /**
  * The write coordinator Durable Object in local workerd: its binding and
  * deterministic identity, the journal in real SQLite-backed Durable Object
- * storage, and survival of the journal and the write block across eviction
- * of the object. A deployed test is still needed to confirm
+ * storage, survival of the journal and the write block across eviction, and
+ * failure injection with the object aborted mid-write. A deployed test is still needed to confirm
  * Cloudflare's guarantees across eviction and redeployment (ADR-004).
  */
-import { evictDurableObject, runInDurableObject } from "cloudflare:test";
+import {
+  abortAllDurableObjects,
+  evictDurableObject,
+  runInDurableObject,
+} from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { JournalStoreError } from "../../src/application/writes/journal-store";
@@ -23,6 +27,10 @@ import { deriveContactId } from "../../src/domain/contacts";
 import { hashAddPayload } from "../../src/domain/journal";
 import "../../src/index";
 import { newCoordinator, ScriptedRepository } from "../helpers/coordinator";
+import {
+  INTERRUPTION_CASES,
+  runInterruptionCase,
+} from "../helpers/interruption";
 import {
   TEST_SHEET_NAME,
   TEST_SPREADSHEET_ID,
@@ -106,7 +114,7 @@ describe("WriteCoordinator Durable Object", () => {
 });
 
 describe("journal in Durable Object storage", () => {
-  it("round-trips entries and deletes them durably", async () => {
+  it("round-trips entries durably", async () => {
     const stub = freshStub();
     const write = addWrite(1);
     const entry = {
@@ -130,8 +138,6 @@ describe("journal in Durable Object storage", () => {
       expect(await state.storage.get(journalKey(entry.operation_id))).toEqual(
         entry,
       );
-      await store.delete([entry.operation_id]);
-      expect(await store.list()).toEqual([]);
     });
   });
 
@@ -274,4 +280,31 @@ describe("journal in Durable Object storage", () => {
     expect(repository.append).toHaveBeenCalledTimes(1);
     expect(repository.append).toHaveBeenCalledWith(addWrite(2).contact);
   });
+});
+
+describe("failure injection in Durable Object storage", () => {
+  it.each(INTERRUPTION_CASES)(
+    "recovers an add interrupted $name after an abort, before any new write",
+    (testCase) => {
+      const config = {
+        spreadsheetId: TEST_SPREADSHEET_ID,
+        sheetName: `Interrupted ${crypto.randomUUID()}`,
+      };
+      let stub = getWriteCoordinator(env.WRITE_COORDINATOR, config);
+      return runInterruptionCase(testCase, {
+        withStore: (fn) =>
+          runInDurableObject(stub, (_instance, state) =>
+            fn(new DurableObjectJournalStore(state.storage)),
+          ),
+        // A hard abort, as on a crash: eviction would wait for the dead
+        // coordinator's never-settling step to drain. Stubs do not survive
+        // an abort, so the object is addressed again from the same
+        // configuration, through the deterministic identity.
+        restart: async () => {
+          await abortAllDurableObjects();
+          stub = getWriteCoordinator(env.WRITE_COORDINATOR, config);
+        },
+      });
+    },
+  );
 });

@@ -51,12 +51,4 @@ export class DurableObjectJournalStore implements JournalStore {
     await this.#storage.put(journalKey(parsed.operation_id), parsed);
     await this.#storage.sync();
   }
-
-  async delete(operationIds: readonly string[]): Promise<void> {
-    if (operationIds.length === 0) {
-      return;
-    }
-    await this.#storage.delete(operationIds.map(journalKey));
-    await this.#storage.sync();
-  }
 }

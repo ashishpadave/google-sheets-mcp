@@ -23,8 +23,8 @@ export interface JournalStore {
    * Sheets request it guards as soon as this resolves.
    */
   put(entry: JournalEntry): Promise<void>;
-  /** Removes the entries with these operation IDs. Resolves once durable. */
-  delete(operationIds: readonly string[]): Promise<void>;
+  // No delete: nothing removes journal entries until a retention policy is
+  // approved (issue #34). PENDING and UNRESOLVED entries are never removed.
 }
 
 /**
