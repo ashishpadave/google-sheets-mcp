@@ -179,9 +179,9 @@ Expected behaviour with the synthetic seed:
 - Claude Desktop may ask for permission before it uses the tool the first time.
 - Each tool call in the conversation can be expanded to show its arguments and the JSON the server returned. That JSON, not Claude's summary of it, is the server's output.
 
-![Claude Desktop answering the Harbour Light prompt with two Harbourlight Studio contacts, after one tool call and three follow-up calls](screenshots/claude-desktop-search-contacts.png)
+![Claude Desktop answering the Harbour Light prompt with two Harbourlight Studio contacts after a first search found no exact match and Claude made follow-up searches](screenshots/claude-desktop-search-contacts.png)
 
-In the recorded run, the seed spells the company as one word, `Harbourlight`, so the query `Harbour Light` with a space matched nothing. Claude then called the tool three more times, reporting that it had tried `Harbour`, `Harbor` and `Light`, and combined the results. Other runs and models may choose different terms or a different number of calls.
+In the recorded run, the seed spells the company as one word, `Harbourlight`, so the query `Harbour Light` with a space matched nothing. Claude then made follow-up searches, reporting that it had tried `Harbour`, `Harbor` and `Light`, and combined the results. The screenshot shows these as two collapsed groups, *Loaded tools, used google-sheets-crm* and *Used google-sheets-crm 3 times*. The individual calls were not expanded for the recording, so the guide does not state an exact number. Other runs and models may choose different terms or a different number of calls.
 
 ### What the server does and what Claude does
 
@@ -201,5 +201,5 @@ The server does not implement fuzzy or semantic search. When Claude finds a cont
 - **The server fails to start.** The `command` path is wrong, or `npx` could not download `mcp-remote`. Run the same command in PowerShell, with the path and arguments from your configuration, to see the error directly. Stop it with Ctrl+C afterwards.
 - **Connection refused.** The Worker is not running, or it is bound to a different address or port from the URL in `args`. Check `http://127.0.0.1:8787/health`.
 - **The tool returns an error.** The error codes are the ones described under [Expected results](#expected-results). Fix `.dev.vars` or the spreadsheet sharing, then confirm with `npm run test:live`.
-- **Reading logs.** Claude Desktop keeps a log for each MCP server, which you can usually reach from **Settings → Developer**. The Worker's own log lines contain no contact data or credentials, but Claude Desktop's logs can include local paths and full tool results. Read them locally. Do not paste them, `.dev.vars` or the configuration file into issues, PRs or chats. An error code and a short description are enough.
+- **Reading logs.** Where to find Claude Desktop's logs depends on the app version and installation. Some versions link to them from **Settings → Developer**, but the version used for the recorded run had no Developer section. On that installation the logs were in `%LOCALAPPDATA%\Claude\Logs`: `main.log` held the startup diagnostics, `mcp.log` could be empty, and a separate log for each MCP server was not necessarily present. If none of these help, the Worker's terminal and running the `command` by hand (above) are the more reliable checks. The Worker's own log lines contain no contact data or credentials, but Claude Desktop's logs can include local paths and full tool results. Read them locally. Do not paste them, `.dev.vars` or the configuration file into issues, PRs or chats. An error code and a short description are enough.
 - Do not fix connection problems by exposing the Worker beyond localhost.
