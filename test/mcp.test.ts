@@ -97,6 +97,12 @@ describe("MCP over stateless Streamable HTTP", () => {
     expect(response.status).toBe(405);
   });
 
+  it("rejects DELETE, which would terminate a session, with 405", async () => {
+    const response = await workerFetch(MCP_URL, { method: "DELETE" });
+
+    expect(response.status).toBe(405);
+  });
+
   it("rejects a non-JSON request body with 415", async () => {
     const response = await post("hello", { "content-type": "text/plain" });
 
