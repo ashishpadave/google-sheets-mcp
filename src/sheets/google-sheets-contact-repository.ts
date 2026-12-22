@@ -9,14 +9,15 @@
  *
  * Validation cache. A successful check is remembered by this instance, and
  * `getIsolateContactRepository` keeps one instance per isolate, so later
- * operations skip the metadata request. It is an optimisation only:
- * - every read fetches row 1 with the data and checks the header again, so
- *   a header changed after the check is still detected;
+ * operations skip the metadata (worksheet existence) request. That is all
+ * the cache saves; correctness never depends on it:
+ * - every operation reads row 1 again and checks the header before it
+ *   returns data or writes: reads fetch it with the data, `update` with the
+ *   row lookup, and `append` just before appending;
  * - any failure clears the cache, and failures are never cached;
  * - a new or evicted isolate simply checks again.
- * An `append` with a warm cache relies on the last check. Under ADR-004 the
- * write coordinator reads the worksheet before appending, which re-checks
- * the header.
+ * A worksheet deleted after the check makes the range request fail, so the
+ * operation fails and nothing is written.
  *
  * Writes are single requests and are never retried. This class does not
  * coordinate concurrent writers: that is the write coordinator's job.
@@ -88,12 +89,13 @@ export class GoogleSheetsContactRepository implements ContactRepository {
     await this.#guard(async () => {
       if (!this.#validated) {
         await this.#assertWorksheetExists();
-        const [headerRows = []] = await this.#api.batchGetValues([
-          headerRange(this.#sheetName),
-        ]);
-        assertHeaderRow(headerRows[0] ?? []);
-        this.#validated = true;
       }
+      // The header is read fresh for every append, whatever the cache holds.
+      const [headerRows = []] = await this.#api.batchGetValues([
+        headerRange(this.#sheetName),
+      ]);
+      assertHeaderRow(headerRows[0] ?? []);
+      this.#validated = true;
       await this.#api.appendRow(
         appendRange(this.#sheetName),
         contactToRow(canonical),

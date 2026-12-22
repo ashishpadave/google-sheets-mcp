@@ -214,6 +214,55 @@ describe("validation cache", () => {
     expect(error.reason).toBe("HEADER_MISMATCH");
     expect(api.writes()).toHaveLength(0);
   });
+
+  it.each([
+    ["reordered", [...HEADER].reverse()],
+    ["extended", [...HEADER, "tags"]],
+    ["removed", []],
+  ])(
+    "re-checks the header before every append, even with a warm cache (%s)",
+    async (_, header) => {
+      const { api, repository, sheet } = setup();
+      await repository.findAll();
+      await repository.append(testContact(3));
+      expect(api.writes()).toHaveLength(1);
+
+      sheet().rows[0] = header;
+      const before = structuredClone(sheet().rows);
+      const error = await failure(repository.append(testContact(4)));
+      expect(error.reason).toBe("HEADER_MISMATCH");
+      expect(api.writes()).toHaveLength(1);
+      expect(sheet().rows).toEqual(before);
+    },
+  );
+
+  it("reads the header immediately before each append request", async () => {
+    const { api, repository } = setup();
+    await repository.findAll();
+    const start = api.requests.length;
+    await repository.append(testContact(3));
+    const sent = api.requests.slice(start).map((r) => ({
+      method: r.init.method ?? "GET",
+      ranges: new URL(r.url).searchParams.getAll("ranges"),
+    }));
+    expect(sent).toEqual([
+      { method: "GET", ranges: ["'Contacts'!1:1"] },
+      { method: "POST", ranges: [] },
+    ]);
+  });
+
+  it("does not append to a worksheet deleted after a warm check", async () => {
+    const { api, repository } = setup();
+    await repository.findAll();
+    api.sheet(TEST_SHEET_NAME).title = "Renamed";
+    const error = await failure(repository.append(testContact(3)));
+    expect(error.reason).toBe("REQUEST_REJECTED");
+    expect(api.writes()).toHaveLength(0);
+    // The failure cleared the cache: the next operation reports the cause.
+    expect((await failure(repository.append(testContact(3)))).reason).toBe(
+      "WORKSHEET_NOT_FOUND",
+    );
+  });
 });
 
 describe("findAll", () => {
