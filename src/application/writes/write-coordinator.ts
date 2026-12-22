@@ -17,15 +17,15 @@
  * 3. reconciles every `PENDING` entry, oldest first, and rejects the write
  *    with `WRITE_UNRESOLVED` unless each becomes `SUCCEEDED` or `FAILED`;
  * 4. prunes eligible entries (`journal-retention.ts`);
- * 5. journals the new operation as `PENDING` with `attempt_count` 0, durably;
- * 6. at the dispatch boundary, durably records `attempt_count` 1, then calls
+ * 5. applies the operation's business rules to contacts re-read from the
+ *    sheet in this section (for an add, `#checkAdd`: idempotent retry,
+ *    idempotency conflict, duplicate email). A result decided here writes
+ *    nothing and journals nothing;
+ * 6. journals the new operation as `PENDING` with `attempt_count` 0, durably;
+ * 7. at the dispatch boundary, durably records `attempt_count` 1, then calls
  *    the repository write exactly once;
- * 7. records the outcome: `SUCCEEDED` for success, `FAILED` for a definite
+ * 8. records the outcome: `SUCCEEDED` for success, `FAILED` for a definite
  *    rejection, and for an ambiguous outcome it reconciles immediately.
- *
- * Contact creation business rules (idempotent replay, duplicate email
- * detection) are not implemented here yet; they belong in the same critical
- * section, between steps 4 and 5, and arrive with `add_contact`.
  *
  * Never sent. `attempt_count` 0 on a `PENDING` entry is the durable record,
  * written before dispatch, that the request was never sent: the coordinator
@@ -54,8 +54,9 @@
  * older than 30 days are pruned. A blocked write prunes nothing.
  */
 import {
+  type AddContactInput,
+  addContactInputSchema,
   type Contact,
-  contactSchema,
   deriveContactId,
   generateRecordVersion,
 } from "../../domain/contacts";
@@ -65,10 +66,16 @@ import {
   type JournalEntry,
   type JournalStatus,
   journalEntrySchema,
-  journalUuidSchema,
   type ReconciliationObservation,
   validateStatusTransition,
 } from "../../domain/journal";
+import {
+  buildDuplicateCandidate,
+  buildNewContact,
+  type DuplicateCandidate,
+  findEmailMatches,
+  isSameAddPayload,
+} from "../contacts/add-contact";
 import {
   type ContactRepository,
   ContactRepositoryError,
@@ -82,29 +89,50 @@ import {
 import type { JournalStore } from "./journal-store";
 import { SerialQueue } from "./serial-queue";
 
-/** A validated add, ready to append. */
-export interface AddContactWrite {
-  /** The client's idempotency key, a lowercase UUID. */
-  readonly idempotency_key: string;
-  /**
-   * The canonical contact to append. Its `contact_id` must be the one
-   * derived from `idempotency_key`.
-   */
-  readonly contact: Contact;
-}
-
 /** Safe error categories a write can end with (architecture, section 10). */
 export type WriteErrorCode = "WRITE_UNRESOLVED" | ContactRepositoryErrorCode;
 
 /**
- * Outcome of a write. A plain, structured-cloneable object, so that it can
- * cross the Durable Object RPC boundary unchanged. It never holds contact
- * values, credentials or Google's response text.
+ * Outcome of `add`. A plain, structured-cloneable object, so that it can
+ * cross the Durable Object RPC boundary unchanged. It never holds
+ * credentials or Google's response text. Contact values appear only where
+ * the caller needs them (the saved contact, duplicate candidates); they are
+ * never journaled or logged.
  */
-export type WriteResult =
+export type AddContactResult =
   | {
       readonly ok: true;
+      /** The contact was appended by this call. */
+      readonly outcome: "CREATED";
       readonly operation_id: string;
+      readonly contact: Contact;
+    }
+  | {
+      readonly ok: true;
+      /**
+       * A retry of an add that already succeeded: the stored contact with
+       * the same ID and the same normalized payload. Nothing was written.
+       */
+      readonly outcome: "IDEMPOTENT_REPLAY";
+      readonly contact: Contact;
+    }
+  | {
+      readonly ok: false;
+      /**
+       * A business result, not a failure: contacts with the same email
+       * exist. Nothing was written; no candidate was changed.
+       */
+      readonly code: "DUPLICATE_CONTACT";
+      /** Every matching contact, in worksheet order. */
+      readonly candidates: readonly DuplicateCandidate[];
+    }
+  | {
+      readonly ok: false;
+      /**
+       * The key's contact exists with a different normalized payload.
+       * Nothing was written.
+       */
+      readonly code: "IDEMPOTENCY_CONFLICT";
       readonly contact_id: string;
     }
   | {
@@ -113,6 +141,12 @@ export type WriteResult =
       /** The journaled operation, when one was created. */
       readonly operation_id?: string;
     };
+
+/** A failure result of any write. */
+type WriteFailure = Extract<
+  AddContactResult,
+  { ok: false; code: WriteErrorCode }
+>;
 
 export interface WriteCoordinatorOptions {
   readonly journal: JournalStore;
@@ -155,16 +189,18 @@ export class ContactWriteCoordinator {
   }
 
   /**
-   * Appends one contact through the journal, serialized with every other
-   * write. Never throws: failures are returned as safe error codes.
+   * Adds one contact (architecture, section 5.2), serialized with every
+   * other write. `request` is validated and normalized again with
+   * `addContactInputSchema`, because it crosses an RPC boundary. Never
+   * throws: failures are returned as safe error codes.
    */
-  async add(request: AddContactWrite): Promise<WriteResult> {
-    const write = parseAddContactWrite(request);
-    if (write === null) {
+  async add(request: AddContactInput): Promise<AddContactResult> {
+    const parsed = addContactInputSchema.safeParse(request);
+    if (!parsed.success) {
       return { ok: false, code: "VALIDATION_ERROR" };
     }
     try {
-      return await this.#queue.run(() => this.#add(write));
+      return await this.#queue.run(() => this.#add(parsed.data));
     } catch {
       // A journal storage failure or a bug. Whatever was durably journaled
       // stays, and is reconciled before the next write.
@@ -173,20 +209,24 @@ export class ContactWriteCoordinator {
   }
 
   /** The critical section of one add. */
-  async #add(write: AddContactWrite): Promise<WriteResult> {
+  async #add(input: AddContactInput): Promise<AddContactResult> {
     const blocked = await this.#prepareForWrite();
     if (blocked !== null) {
       return blocked;
     }
+    const decided = await this.#checkAdd(input);
+    if (decided !== null) {
+      return decided;
+    }
 
-    const { contact } = write;
     const createdAt = this.#timestamp();
+    const contact = buildNewContact(input, createdAt);
     let entry: AddJournalEntry = {
       operation_id: this.#newOperationId(),
       operation_type: "add",
       status: "PENDING",
       contact_id: contact.contact_id,
-      idempotency_key: write.idempotency_key,
+      idempotency_key: input.idempotency_key,
       payload_hash: await hashAddPayload(contact),
       created_at: createdAt,
       updated_at: createdAt,
@@ -214,18 +254,57 @@ export class ContactWriteCoordinator {
       // Ambiguous: reconcile now by reading; never send the append again.
       const status = await this.#reconcile(entry);
       return status === "SUCCEEDED"
-        ? { ok: true, operation_id, contact_id: contact.contact_id }
+        ? { ok: true, outcome: "CREATED", operation_id, contact }
         : { ok: false, code: "WRITE_UNRESOLVED", operation_id };
     }
     await this.#transition(entry, "SUCCEEDED");
-    return { ok: true, operation_id, contact_id: contact.contact_id };
+    return { ok: true, outcome: "CREATED", operation_id, contact };
+  }
+
+  /**
+   * Step 5 for an add, on the contacts re-read here: the result when the
+   * add must not append, or `null` when it may. Writes nothing.
+   *
+   * 1. The contact ID derived from the key exists: an idempotent replay if
+   *    the normalized payload is the same, otherwise an idempotency
+   *    conflict.
+   * 2. Otherwise, contacts whose email matches (trim and lowercase only):
+   *    all of them, with comparison previews, as `DUPLICATE_CONTACT`.
+   */
+  async #checkAdd(input: AddContactInput): Promise<AddContactResult | null> {
+    let contacts: Contact[];
+    try {
+      contacts = await this.#repository.findAll();
+    } catch (error) {
+      if (error instanceof ContactRepositoryError) {
+        return { ok: false, code: error.code };
+      }
+      throw error;
+    }
+
+    const contactId = deriveContactId(input.idempotency_key);
+    const existing = contacts.find((c) => c.contact_id === contactId);
+    if (existing !== undefined) {
+      return isSameAddPayload(existing, input)
+        ? { ok: true, outcome: "IDEMPOTENT_REPLAY", contact: existing }
+        : { ok: false, code: "IDEMPOTENCY_CONFLICT", contact_id: contactId };
+    }
+
+    const matches = findEmailMatches(contacts, input.email);
+    if (matches.length > 0) {
+      const candidates = await Promise.all(
+        matches.map((match) => buildDuplicateCandidate(match, input)),
+      );
+      return { ok: false, code: "DUPLICATE_CONTACT", candidates };
+    }
+    return null;
   }
 
   /**
    * Steps 1 to 4 of every write. Returns the rejection when an earlier
    * operation is unresolved, or `null` when the write may proceed.
    */
-  async #prepareForWrite(): Promise<WriteResult | null> {
+  async #prepareForWrite(): Promise<WriteFailure | null> {
     const entries = await this.#journal.list();
     if (entries.some((entry) => entry.status === "UNRESOLVED")) {
       return { ok: false, code: "WRITE_UNRESOLVED" };
@@ -348,30 +427,4 @@ function assertTransition(from: JournalStatus | null, to: JournalStatus): void {
   if (!result.ok) {
     throw new Error(`Journal transition refused: ${result.reason}`);
   }
-}
-
-/**
- * The request, if it is a canonical add whose contact ID is the one derived
- * from its idempotency key; otherwise `null`. Unknown keys are refused.
- */
-function parseAddContactWrite(request: unknown): AddContactWrite | null {
-  if (typeof request !== "object" || request === null) {
-    return null;
-  }
-  const { idempotency_key, contact, ...rest } = request as Record<
-    string,
-    unknown
-  >;
-  if (Object.keys(rest).length > 0) {
-    return null;
-  }
-  const key = journalUuidSchema.safeParse(idempotency_key);
-  const parsed = contactSchema.safeParse(contact);
-  if (!key.success || !parsed.success) {
-    return null;
-  }
-  if (parsed.data.contact_id !== deriveContactId(key.data)) {
-    return null;
-  }
-  return { idempotency_key: key.data, contact: parsed.data };
 }

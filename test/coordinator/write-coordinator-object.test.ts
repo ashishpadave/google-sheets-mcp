@@ -13,7 +13,6 @@ import {
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { JournalStoreError } from "../../src/application/writes/journal-store";
-import type { AddContactWrite } from "../../src/application/writes/write-coordinator";
 import {
   getWriteCoordinator,
   writeCoordinatorName,
@@ -23,19 +22,19 @@ import {
   journalKey,
 } from "../../src/coordinator/journal-store";
 import type { WriteCoordinator } from "../../src/coordinator/write-coordinator-object";
-import { deriveContactId } from "../../src/domain/contacts";
 import { hashAddPayload } from "../../src/domain/journal";
 import "../../src/index";
-import { newCoordinator, ScriptedRepository } from "../helpers/coordinator";
+import {
+  newCoordinator,
+  ScriptedRepository,
+  type TestAdd,
+  testAdd,
+} from "../helpers/coordinator";
 import {
   INTERRUPTION_CASES,
   runInterruptionCase,
 } from "../helpers/interruption";
-import {
-  TEST_SHEET_NAME,
-  TEST_SPREADSHEET_ID,
-  testContact,
-} from "../helpers/sheets";
+import { TEST_SHEET_NAME, TEST_SPREADSHEET_ID } from "../helpers/sheets";
 
 const CONFIG = {
   spreadsheetId: TEST_SPREADSHEET_ID,
@@ -52,12 +51,13 @@ function freshStub(): DurableObjectStub<WriteCoordinator> {
   });
 }
 
-function addWrite(n: number): AddContactWrite {
+function addWrite(n: number): TestAdd {
   const key = `40000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
-  return {
-    idempotency_key: key,
-    contact: testContact(n, { contact_id: deriveContactId(key) }),
-  };
+  return testAdd(key, {
+    name: `Test Person ${n}`,
+    email: `person${n}@example.com`,
+    company: "Example Ltd",
+  });
 }
 
 describe("write coordinator identity", () => {
@@ -102,7 +102,7 @@ describe("WriteCoordinator Durable Object", () => {
   it("refuses writes without valid configuration and journals nothing", async () => {
     const stub = freshStub();
 
-    await expect(stub.addContact(addWrite(1))).resolves.toEqual({
+    await expect(stub.addContact(addWrite(1).input)).resolves.toEqual({
       ok: false,
       code: "CONFIGURATION_ERROR",
     });
@@ -122,7 +122,7 @@ describe("journal in Durable Object storage", () => {
       operation_type: "add" as const,
       status: "PENDING" as const,
       contact_id: write.contact.contact_id,
-      idempotency_key: write.idempotency_key,
+      idempotency_key: write.input.idempotency_key,
       payload_hash: await hashAddPayload(write.contact),
       created_at: "2026-12-23T10:00:00.000Z",
       updated_at: "2026-12-23T10:00:00.000Z",
@@ -160,7 +160,7 @@ describe("journal in Durable Object storage", () => {
           operation_type: "add",
           status: "SUCCEEDED",
           contact_id: write.contact.contact_id,
-          idempotency_key: write.idempotency_key,
+          idempotency_key: write.input.idempotency_key,
           payload_hash,
           created_at: "2026-10-01T00:00:00.000Z",
           updated_at: "2026-10-01T00:00:00.000Z",
@@ -200,7 +200,7 @@ describe("journal in Durable Object storage", () => {
       expect((await state.storage.list()).size).toBe(1);
 
       const result = await newCoordinator(store, new ScriptedRepository()).add(
-        addWrite(1),
+        addWrite(1).input,
       );
       expect(result).toEqual({ ok: false, code: "INTERNAL_ERROR" });
     });
@@ -223,12 +223,56 @@ describe("journal in Durable Object storage", () => {
         new DurableObjectJournalStore(state.storage),
         repository,
       );
-      return Promise.all([1, 2, 3, 4].map((n) => coordinator.add(addWrite(n))));
+      return Promise.all(
+        [1, 2, 3, 4].map((n) => coordinator.add(addWrite(n).input)),
+      );
     });
 
     expect(results.every((result) => result.ok)).toBe(true);
     expect(maxInFlight).toBe(1);
     expect(repository.append).toHaveBeenCalledTimes(4);
+  });
+
+  it("runs the add_contact checks and append in one critical section over real storage", async () => {
+    const stub = freshStub();
+    const repository = new ScriptedRepository();
+    repository.beforeAppend = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    };
+    const write = addWrite(1);
+    const sameEmail = testAdd("40000000-0000-4000-8000-0000000000aa", {
+      name: "Same Email",
+      email: write.input.email,
+    });
+
+    const { results, entries } = await runInDurableObject(
+      stub,
+      async (_instance, state) => {
+        const store = new DurableObjectJournalStore(state.storage);
+        const coordinator = newCoordinator(store, repository);
+        const results = await Promise.all([
+          coordinator.add(write.input),
+          coordinator.add(write.input),
+          coordinator.add(sameEmail.input),
+          coordinator.add({ ...write.input, name: "Changed Name" }),
+        ]);
+        return { results, entries: await store.list() };
+      },
+    );
+
+    expect(results.map((r) => (r.ok ? r.outcome : r.code))).toEqual([
+      "CREATED",
+      "IDEMPOTENT_REPLAY",
+      "DUPLICATE_CONTACT",
+      "IDEMPOTENCY_CONFLICT",
+    ]);
+    expect(repository.append).toHaveBeenCalledTimes(1);
+    expect(entries).toEqual([
+      expect.objectContaining({
+        status: "SUCCEEDED",
+        contact_id: write.contact.contact_id,
+      }),
+    ]);
   });
 
   it("keeps an UNRESOLVED entry and the write block across eviction", async () => {
@@ -241,7 +285,7 @@ describe("journal in Durable Object storage", () => {
       newCoordinator(
         new DurableObjectJournalStore(state.storage),
         repository,
-      ).add(write),
+      ).add(write.input),
     );
     expect(first).toMatchObject({ ok: false, code: "WRITE_UNRESOLVED" });
 
@@ -251,7 +295,9 @@ describe("journal in Durable Object storage", () => {
 
     const after = await runInDurableObject(stub, async (_instance, state) => {
       const store = new DurableObjectJournalStore(state.storage);
-      const result = await newCoordinator(store, repository).add(addWrite(2));
+      const result = await newCoordinator(store, repository).add(
+        addWrite(2).input,
+      );
       return { result, entries: await store.list() };
     });
 
@@ -276,7 +322,7 @@ describe("journal in Durable Object storage", () => {
         operation_type: "add",
         status: "PENDING",
         contact_id: interrupted.contact.contact_id,
-        idempotency_key: interrupted.idempotency_key,
+        idempotency_key: interrupted.input.idempotency_key,
         payload_hash: await hashAddPayload(interrupted.contact),
         created_at: "2026-12-23T09:00:00.000Z",
         updated_at: "2026-12-23T09:00:00.000Z",
@@ -291,7 +337,9 @@ describe("journal in Durable Object storage", () => {
     const after = await runInDurableObject(stub, async (_instance, state) => {
       const store = new DurableObjectJournalStore(state.storage);
       const before = await store.list();
-      const result = await newCoordinator(store, repository).add(addWrite(2));
+      const result = await newCoordinator(store, repository).add(
+        addWrite(2).input,
+      );
       return { before, result, entries: await store.list() };
     });
 
@@ -311,7 +359,9 @@ describe("journal in Durable Object storage", () => {
     );
     // Reconciliation only read: the interrupted append was not sent again.
     expect(repository.append).toHaveBeenCalledTimes(1);
-    expect(repository.append).toHaveBeenCalledWith(addWrite(2).contact);
+    expect(repository.append).toHaveBeenCalledWith(
+      expect.objectContaining({ contact_id: addWrite(2).contact.contact_id }),
+    );
   });
 });
 

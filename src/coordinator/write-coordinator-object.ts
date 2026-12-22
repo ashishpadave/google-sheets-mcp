@@ -16,19 +16,23 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import {
-  type AddContactWrite,
+  type AddContactResult,
   ContactWriteCoordinator,
-  type WriteResult,
 } from "../application/writes/write-coordinator";
 import { ConfigurationError, getConfig } from "../config/config";
+import type { AddContactInput } from "../domain/contacts";
 import { getIsolateContactRepository } from "../sheets/google-sheets-contact-repository";
 import { DurableObjectJournalStore } from "./journal-store";
 
 export class WriteCoordinator extends DurableObject<Env> {
   #coordinator: ContactWriteCoordinator | undefined;
 
-  /** Appends one contact through the journal; see `ContactWriteCoordinator`. */
-  async addContact(request: AddContactWrite): Promise<WriteResult> {
+  /**
+   * Adds one contact: the idempotency check, the duplicate-email check and
+   * the journaled append, in one critical section. See
+   * `ContactWriteCoordinator.add`.
+   */
+  async addContact(request: AddContactInput): Promise<AddContactResult> {
     let coordinator: ContactWriteCoordinator;
     try {
       coordinator = this.#getCoordinator();
