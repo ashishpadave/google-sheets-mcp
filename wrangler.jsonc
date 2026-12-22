@@ -1,0 +1,20 @@
+// Wrangler configuration for the Google Sheets CRM MCP Worker.
+// Local development only (ADR-005). Nothing in this file creates Cloudflare
+// resources; resources and deployment are introduced by later, approved issues.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "google-sheets-crm-mcp",
+  "main": "src/index.ts",
+  // Pinned to the newest date supported by the pinned workerd release.
+  // Change it deliberately, together with a Wrangler upgrade.
+  "compatibility_date": "2026-12-17",
+  // No nodejs_compat flag: Worker code uses Web-standard APIs only.
+  // Recent workerd releases expose some node:* modules even without this flag,
+  // so the guard is type-checking: tsconfig.json checks src/ against the
+  // workerd runtime types alone, where Node.js globals and modules do not exist.
+  "compatibility_flags": [],
+  // Fail closed if this configuration is ever deployed by mistake:
+  // no workers.dev address and no preview URLs are published.
+  "workers_dev": false,
+  "preview_urls": false
+}
