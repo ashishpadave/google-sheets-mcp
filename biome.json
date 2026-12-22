@@ -47,9 +47,10 @@
                       "!uuid",
                       "!./**",
                       "**/..",
-                      "**/../**"
+                      "**/../**",
+                      "!../contacts"
                     ],
-                    "message": "The domain layer may import only zod, uuid and modules in its own folder. It must not depend on Google Sheets, MCP transport, Durable Objects or persistence."
+                    "message": "The domain layer may import only zod, uuid, modules in its own folder and the contact domain's index (../contacts). It must not depend on Google Sheets, MCP transport, Durable Objects or persistence."
                   }
                 ]
               }
