@@ -10,6 +10,11 @@
  */
 
 export {
+  ADD_PAYLOAD_HASH_FIELDS,
+  canonicalAddPayload,
+  hashAddPayload,
+} from "./journal.payload-hash";
+export {
   addJournalEntrySchema,
   enhanceJournalEntrySchema,
   JOURNAL_TEXT_LIMITS,
