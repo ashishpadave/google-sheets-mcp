@@ -9,8 +9,8 @@
   },
   "scripts": {
     "dev": "wrangler dev",
-    "types": "wrangler types",
-    "types:check": "wrangler types --check",
+    "types": "wrangler types --env-file .dev.vars.example",
+    "types:check": "wrangler types --check --env-file .dev.vars.example",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p test/tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "format": "biome format --write",
     "format:check": "biome format",
