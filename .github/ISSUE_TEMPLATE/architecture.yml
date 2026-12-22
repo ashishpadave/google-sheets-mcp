@@ -1,0 +1,63 @@
+name: Architecture decision or proposal
+description: Propose an architectural decision for the owner to approve before work depends on it.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Only the context is required, so you can open a proposal before every option has been explored.
+        An approved decision is recorded as an ADR in `docs/architecture/decisions/`, normally in the PR that implements it.
+        Workflow: [docs/development/github-workflow.md](https://github.com/ashishpadave/google-sheets-mcp/blob/main/docs/development/github-workflow.md)
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Context and problem
+      description: The situation, the forces involved and the decision that needs to be made. Link related ADRs, requirements and issues.
+    validations:
+      required: true
+
+  - type: textarea
+    id: options
+    attributes:
+      label: Options considered
+      description: Each realistic option, briefly described.
+      placeholder: |
+        1. Option A: ...
+        2. Option B: ...
+
+  - type: textarea
+    id: trade-offs
+    attributes:
+      label: Trade-offs
+      description: How the options compare on the factors that matter, with evidence where available.
+
+  - type: textarea
+    id: recommendation
+    attributes:
+      label: Recommendation
+      description: The recommended option and why.
+
+  - type: textarea
+    id: consequences
+    attributes:
+      label: Consequences
+      description: What changes if the recommendation is adopted, including follow-up work, risks and what becomes harder.
+
+  - type: textarea
+    id: open-questions
+    attributes:
+      label: Open questions
+      description: Questions that must be answered before a decision, and who can answer them.
+
+  - type: dropdown
+    id: approval-status
+    attributes:
+      label: Approval status
+      description: Only the owner moves a proposal to Approved or Rejected. After the issue is created, edit this value in the issue body.
+      options:
+        - Proposed
+        - Under discussion
+        - Approved
+        - Rejected
+        - Superseded
+      default: 0
