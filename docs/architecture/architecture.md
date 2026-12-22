@@ -244,7 +244,7 @@ Proposed Worker bindings, variables and secrets:
 | Name | Kind | Purpose |
 |---|---|---|
 | `MCP_BEARER_TOKEN` | Secret | Remote endpoint authentication secret |
-| `GOOGLE_SERVICE_ACCOUNT_JSON` (or separate client-email and private-key secrets) | Secret | Service identity credentials |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | Secret | Service identity credentials: the JSON key file as Google issues it |
 | `GOOGLE_SPREADSHEET_ID` | Variable | Fixed spreadsheet identifier |
 | `GOOGLE_SHEET_NAME` | Variable | Fixed worksheet title |
 | `LOG_LEVEL` | Variable | Logging verbosity |
@@ -252,7 +252,7 @@ Proposed Worker bindings, variables and secrets:
 | `GOOGLE_API_TIMEOUT_MS` | Variable | Upstream request timeout |
 | Write coordinator | Durable Object binding | The single write coordinator (ADR-004) |
 
-The implementation must choose one credential format and document it. Secrets are stored as Cloudflare Worker secrets and, in local development, in a git-ignored `.dev.vars` file. They must never be committed or placed in Wrangler configuration files. The write coordinator's Durable Object binding, class name and namespace are part of the deployed contract: they must not change between normal deployments, because the journal lives in that object (ADR-004). A Worker has no startup phase: validate required configuration on first use and fail with `CONFIGURATION_ERROR`, redacting secret values from diagnostics.
+The credential format is one secret, `GOOGLE_SERVICE_ACCOUNT_JSON`, holding the service account's JSON key file unchanged; only `type`, `client_email` and `private_key` are read, and the token endpoint is fixed in code (issue #20; see the [README](../../README.md#configuration)). Secrets are stored as Cloudflare Worker secrets and, in local development, in a git-ignored `.dev.vars` file. They must never be committed or placed in Wrangler configuration files. The write coordinator's Durable Object binding, class name and namespace are part of the deployed contract: they must not change between normal deployments, because the journal lives in that object (ADR-004). A Worker has no startup phase: validate required configuration on first use and fail with `CONFIGURATION_ERROR`, redacting secret values from diagnostics.
 
 ## 9. Request and data flow
 

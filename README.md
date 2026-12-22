@@ -2,7 +2,7 @@
 
 A model-independent Model Context Protocol (MCP) server that exposes a small, controlled set of contact-management operations backed by a designated Google Sheet.
 
-**Project status:** MVP 0.1 requirements approved; TypeScript/Cloudflare Workers architecture approved 2026-12-22. Implementation has started: the Worker foundation and a stateless MCP endpoint are in place, with no CRM tools yet (see [Development](#development)).
+**Project status:** MVP 0.1 requirements approved; TypeScript/Cloudflare Workers architecture approved 2026-12-22. Implementation has started: the Worker foundation, a stateless MCP endpoint, configuration validation and Google service-account authentication are in place, with no CRM tools yet (see [Development](#development)).
 
 > Independent portfolio demonstration; not a client engagement.
 
@@ -61,7 +61,7 @@ No Docker deployment, PostgreSQL, Redis, Cloudflare Tunnel or Caddy is used.
 
 ## Development
 
-Everything below runs locally. No Cloudflare account, Google credentials or network services are needed, and nothing is deployed.
+Everything below runs locally. No Cloudflare account, Google credentials or network services are needed, and nothing is deployed. Nothing in the Worker reads the [configuration](#configuration) yet, so `npm run dev` and the tests work without it.
 
 ### Prerequisites
 
@@ -107,15 +107,55 @@ curl -s http://localhost:8787/mcp \
 - Request bodies are limited to 32 KiB.
 - There is no authentication yet. Bearer-token authentication arrives in a later issue, so do not expose `wrangler dev` beyond localhost.
 
+### Configuration
+
+The Worker reads four values. Locally they live in `.dev.vars`, which Git ignores; in a deployment they would be Worker secrets (deployment is not part of the current work). Never commit them, and never put them in `wrangler.jsonc`.
+
+| Variable | Holds | Validation |
+|---|---|---|
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | The service account's JSON key file, unchanged | JSON object; `type` is `service_account`; `client_email` is a `*.gserviceaccount.com` address; `private_key` is an unencrypted PKCS#8 PEM. Other fields are ignored, including `token_uri`: the token endpoint is fixed in code |
+| `GOOGLE_SPREADSHEET_ID` | The spreadsheet ID from its URL | 20–128 letters, digits, `-` or `_` |
+| `GOOGLE_SHEET_NAME` | The worksheet (tab) title | 1–100 printable characters, not only spaces |
+| `MCP_BEARER_TOKEN` | The MCP endpoint's bearer token | 32–512 characters from `A–Z a–z 0–9 - . _ ~ + /`, optionally ending in `=` |
+
+**Service-account secret format.** One secret, `GOOGLE_SERVICE_ACCOUNT_JSON`, holds the key file exactly as Google issues it. Separate email and private-key secrets are not supported. A typical key file is about 2.3 KB, within Cloudflare's 5 KB limit for one secret.
+
+Set up locally:
+
+1. Copy [`.dev.vars.example`](.dev.vars.example) to `.dev.vars`.
+2. Replace `GOOGLE_SERVICE_ACCOUNT_JSON` with the contents of your key file, keeping the **single quotes** around it. The JSON may stay on several lines. Double quotes do not work: `.dev.vars` would turn the key's `\n` escapes into real line breaks, which JSON does not allow.
+3. Keep the downloaded key file outside the repository, and share only the demonstration spreadsheet with the service account.
+4. Fill in the spreadsheet ID, the sheet name and a bearer token of at least 32 random characters, for example from `node -e "console.log(crypto.randomBytes(32).toString('base64url'))"`.
+
+**How configuration is validated.** A Worker has no startup phase, so `getConfig(env)` in [`src/config/config.ts`](src/config/config.ts) validates the values the first time they are needed and caches the result for that `env`. Missing or malformed values raise a `ConfigurationError` (`code: "CONFIGURATION_ERROR"`) that lists every problem by variable name. The error never contains a configured value, so it is safe to log.
+
+### Google service-account authentication
+
+[`src/google/`](src/google/) obtains a Google access token without any Google client library or Node.js API:
+
+1. **Sign.** The `private_key` is imported with Web Crypto as a non-extractable RSASSA-PKCS1-v1_5 SHA-256 key. The JWT assertion carries `iss` (the service-account email), `scope` (`https://www.googleapis.com/auth/spreadsheets`), `aud` (`https://oauth2.googleapis.com/token`), `iat` and `exp` (one hour later), and is signed RS256.
+2. **Exchange.** One `fetch` POST of the assertion as a JWT-bearer grant to Google's token endpoint. The response must contain a non-empty `access_token`, `token_type` `Bearer` and a positive integer `expires_in`; expiry counts from when the request was sent. Redirects are not followed.
+3. **Time limit and retries.** Each exchange, signing included, has the approved 10-second Google API timeout. There is no retry inside the exchange: the Sheets adapter's bounded read-retry policy would otherwise multiply attempts. A failed exchange is not cached, so the next call starts a new one.
+4. **Cache.** Each isolate keeps one token per service account in memory (`getIsolateAccessTokenProvider`) and reuses it until 5 minutes before it expires. Concurrent callers in the isolate share one in-flight exchange. The cache is an optimisation only: an evicted isolate, or another isolate, simply obtains its own token.
+
+Failures raise a `GoogleAuthError`, with a `code` from the architecture's error model (`CONFIGURATION_ERROR`, `UPSTREAM_RATE_LIMITED`, `UPSTREAM_TIMEOUT` or `UPSTREAM_UNAVAILABLE`) and a more specific `reason`. Messages are fixed text. Credentials, private keys, assertions, access tokens and Google's error descriptions are never logged or included; only a known OAuth error name such as `invalid_grant` is kept.
+
+**Cross-request sharing in `workerd`.** The Python spike found that a Worker request cannot safely wait on I/O that belongs to another request ([findings](docs/architecture/evidence/technical-findings.md#cpython-and-workerd-differences)). The shared exchange therefore resolves to plain values only, with the response body read by the request that sent it. Each caller waits under its own deadline. An exchange still unfinished at its deadline, for example because the request that started it was cancelled, is abandoned and the next caller starts a new one. The `auth-integration` test confirms that separate concurrent Worker requests in one local isolate share the exchange without cross-request errors. Behaviour across isolates, eviction and Cloudflare's production runtime needs a deployed environment (validation plan GS-04).
+
 ### Test and check
 
 ```sh
 npm test            # Vitest, running inside workerd
 npm run typecheck   # strict TypeScript: Worker code, tests and tooling
-npm run check       # generated types up to date + typecheck + tests
+npm run lint        # Biome lint (recommended rules)
+npm run format      # apply Biome formatting; format:check only verifies
+npm run check       # generated types up to date + format:check + lint + typecheck + tests
 ```
 
 - Tests run inside the Workers runtime through [`@cloudflare/vitest-plugin`](https://developers.cloudflare.com/workers/testing/vitest-integration/), configured from `wrangler.jsonc`. They call the Worker's own `fetch` handler, and the MCP tests drive it with the official MCP client on both protocol paths. They need no credentials or network access.
+- Google authentication tests generate a throwaway RSA key with Web Crypto on each run and answer token requests with a mock `fetch`. They verify the JWT's signature, check that no secret reaches an error, and fail if anything is written to the console.
+- A second Vitest project, `auth-integration`, sends concurrent requests to a test-only Worker entry ([`test/integration/token-worker.ts`](test/integration/token-worker.ts)) in the same workerd isolate. Its global `fetch` reaches a Node.js mock of Google's token endpoint (Miniflare's outbound service), which verifies the assertion. The test checks that concurrent requests share one exchange, that a failure is not cached, and that later requests reuse the token. `wrangler.jsonc` still points at `src/index.ts`.
+- [Biome](https://biomejs.dev/) formats and lints TypeScript and JSON ([`biome.json`](biome.json)). It uses Biome's recommended rules, with one exception: `useLiteralKeys` is off, because it conflicts with TypeScript's `noPropertyAccessFromIndexSignature`. Markdown, the generated types file and `spikes/` are excluded.
 - **Worker code cannot use Node.js-only APIs.** `tsconfig.json` checks `src/` against the generated `workerd` runtime types only, so `node:*` modules, `process` and `Buffer` fail to compile. The `nodejs_compat` flag is not enabled. Note that recent `workerd` releases expose some `node:*` modules even without it, so the type check is the guard. Tests and `vitest.config.ts` have their own configs ([`test/tsconfig.json`](test/tsconfig.json), [`tsconfig.node.json`](tsconfig.node.json)).
 - [`worker-configuration.d.ts`](worker-configuration.d.ts) is generated. After changing `wrangler.jsonc`, run `npm run types` and commit the result. `npm run check` fails if the file is out of date.
 
@@ -128,11 +168,17 @@ src/
   http/responses.ts   JSON response helpers for non-MCP routes
   mcp/handler.ts      Stateless MCP Streamable HTTP handler
   mcp/server.ts       Per-request MCP server factory; tools are registered here later
-test/                 Vitest tests, run in workerd
+  config/config.ts    Validated runtime configuration and ConfigurationError
+  google/             Service-account authentication: PEM decoding, RS256 JWT,
+                      token exchange, per-isolate access-token provider, errors
+test/                 Vitest tests, run in workerd (helpers/ holds test fixtures;
+                      integration/ holds the cross-request auth test)
+biome.json            Biome formatting and lint configuration
 wrangler.jsonc        Wrangler configuration (local development; no bindings)
+.dev.vars.example     Placeholder local configuration; copy to .dev.vars
 ```
 
-Transport (`http/`, `mcp/handler.ts`) is kept apart from MCP server definition (`mcp/server.ts`). Application logic and the Google Sheets integration will live in their own modules as later issues add them.
+Transport (`http/`, `mcp/handler.ts`) is kept apart from MCP server definition (`mcp/server.ts`). Configuration (`config/`) and Google authentication (`google/`) are independent of both, and nothing in the request path uses them yet. Application logic and the Sheets adapter will live in their own modules as later issues add them.
 
 ### Deployment
 
@@ -153,9 +199,9 @@ Not part of the current work. There is no deploy script, and `wrangler.jsonc` di
 
 The MVP requirements, tool contracts and Google Sheets consistency rules remain the functional baseline. Architecture documents and ADRs reflect the approved TypeScript/Cloudflare Workers direction.
 
-Milestone 1 is in progress. The TypeScript Worker foundation ([#16](https://github.com/ashishpadave/google-sheets-mcp/issues/16)) provides the project tooling, local `wrangler dev` execution, tests in the Workers runtime and a stateless MCP endpoint with no tools.
+Milestone 1 is in progress. The TypeScript Worker foundation ([#16](https://github.com/ashishpadave/google-sheets-mcp/issues/16)) provides the project tooling, local `wrangler dev` execution, tests in the Workers runtime and a stateless MCP endpoint with no tools. Configuration validation and Google service-account authentication ([#20](https://github.com/ashishpadave/google-sheets-mcp/issues/20)) are implemented and unit-tested, and not yet used by any route.
 
-Next: the CRM tools, endpoint authentication and the Google Sheets integration, each in its own issue, built on this foundation.
+Next: the CRM tools, endpoint authentication and the Google Sheets adapter, each in its own issue, built on this foundation.
 
 ## Licence
 

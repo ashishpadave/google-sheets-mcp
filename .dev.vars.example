@@ -1,0 +1,24 @@
+# Local configuration for `wrangler dev`. Placeholder values only.
+#
+# Copy this file to .dev.vars (git-ignored) and replace every value.
+# Never commit .dev.vars or a key file. Keep the key file outside the repository.
+# See README.md, "Configuration".
+
+# The service account's JSON key file, as Google issued it, inside SINGLE
+# quotes. The file may stay on several lines. Double quotes would turn the
+# key's \n escapes into line breaks and the JSON would no longer parse.
+GOOGLE_SERVICE_ACCOUNT_JSON='{
+  "type": "service_account",
+  "client_email": "replace-me@your-project.iam.gserviceaccount.com",
+  "private_key": "-----BEGIN PRIVATE KEY-----\nREPLACE-ME\n-----END PRIVATE KEY-----\n"
+}'
+
+# From the spreadsheet URL: https://docs.google.com/spreadsheets/d/<ID>/edit
+GOOGLE_SPREADSHEET_ID=replace-with-the-spreadsheet-id
+
+# The worksheet (tab) title, exactly as it appears in the spreadsheet.
+GOOGLE_SHEET_NAME=Contacts
+
+# At least 32 random characters, for example from:
+#   node -e "console.log(crypto.randomBytes(32).toString('base64url'))"
+MCP_BEARER_TOKEN=replace-with-a-random-token-of-at-least-32-characters
