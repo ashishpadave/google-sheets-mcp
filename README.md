@@ -163,19 +163,18 @@ Application code reaches contacts only through the `ContactRepository` port in [
 
 **Writes.** `append` adds one row of the eight values after the table (`values.append`, `valueInputOption=RAW`, `insertDataOption=INSERT_ROWS`). `update` finds the single row holding the ID and overwrites that row's A:H (`values.update`, `RAW`). RAW input stores every value as a literal string, so text such as `=SUM(A1)` is never evaluated. Both validate the contact first. `update` also rejects a contact whose ID differs from the target (`VALIDATION_ERROR`), a missing contact (`CONTACT_NOT_FOUND`) and a duplicated ID. Rows are located by a fresh read just before the write. The adapter does not coordinate writers: under ADR-004 all writes will go through the write coordinator.
 
-**Time limits, retries and errors.** Every request has the approved 10-second timeout.
+**Time limits, retries and errors.** Every request has the approved 10-second timeout. The time limit covers obtaining the access token as well as the request itself, so a slow token refresh cannot extend it.
 
-- **Reads.** Metadata and values reads are retried at most twice, after a network failure, a timeout, or HTTP 429, 500, 502, 503 or 504. All attempts of one read share a single 10-second budget. A valid `Retry-After` is honoured when it fits in that budget; otherwise the rate-limit error is returned. Validation, permission, not-found and contract errors are not retried.
-- **Writes.** Append and update are sent once and never retried. A timeout, a lost connection or a 5xx answer sets `outcomeUnknown: true` on the error: the write may have been applied, and the caller must reconcile by re-reading. Any other failure means the write was not applied.
+- **Reads.** Metadata and values reads are retried at most twice, after a network failure, a timeout, or HTTP 429, 500, 502, 503 or 504. All attempts of one read share a single 10-second budget, access-token time included. A valid `Retry-After` is honoured when it fits in that budget; otherwise the rate-limit error is returned. Validation, permission, not-found and contract errors are not retried.
+- **Writes.** Append and update are sent once and never retried. Once the request has been sent, a timeout, a lost connection or a 5xx answer sets `outcomeUnknown: true` on the error: the write may have been applied, and the caller must reconcile by re-reading. Any other failure, including running out of time while obtaining the access token, means the write was not applied.
 - **Errors.** Failures are `ContactRepositoryError`s, with a `code` from the architecture's error model and a specific `reason`. Messages are fixed text. Google's response bodies, access tokens and contact values are never included, and nothing is logged.
 
-**Validation cache.** Each isolate keeps one repository per configuration (`getIsolateContactRepository`), and it remembers a successful worksheet check, so later operations skip the metadata request. The cache is an optimisation only:
+**Validation cache.** Each isolate keeps one repository per configuration (`getIsolateContactRepository`), and it remembers a successful worksheet check, so later operations skip the metadata (worksheet existence) request. That is all it saves, and correctness never depends on it:
 
-- Every read fetches the header with the data and checks it again.
+- Every operation reads row 1 again and checks the header before it returns data or writes. Reads and `update` fetch it with the data; `append` reads it just before appending.
+- A worksheet deleted after the check makes that range request fail, so nothing is written.
 - Any failure clears the cache, and failures are never cached.
 - A new isolate checks again.
-
-An `append` on a warm cache relies on the last check. The write coordinator will read before it appends.
 
 ### Test and check
 
