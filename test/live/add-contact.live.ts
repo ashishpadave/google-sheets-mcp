@@ -52,11 +52,16 @@ import { WORKSHEET_COLUMNS } from "../../src/sheets/worksheet-contract";
 
 const SHEETS = "https://sheets.googleapis.com/v4/spreadsheets";
 const TAB_PREFIX = "LiveAdd ";
+/** Sheets read quota is per minute: wait it out a few times. */
+const QUOTA_ATTEMPTS = 4;
+const QUOTA_WAIT_MS = 20_000;
 
 let config: AppConfig;
 let tokens: AccessTokenProvider;
 let tab: { title: string; sheetId: number } | undefined;
 let seedBefore: Contact[];
+/** One adapter for the run tab, so its worksheet check is made once. */
+let repository: ContactRepository;
 
 /** Values unique to this run, so reruns never collide. */
 const run = crypto.randomUUID().slice(0, 8);
@@ -83,13 +88,23 @@ async function google(
   path: string,
   init: RequestInit = {},
 ): Promise<Record<string, unknown>> {
-  const response = await fetch(`${SHEETS}/${config.spreadsheetId}${path}`, {
-    ...init,
-    headers: {
-      authorization: `Bearer ${await tokens.getAccessToken()}`,
-      "content-type": "application/json",
-    },
-  });
+  let response: Response;
+  // This helper's own requests (tab setup, raw reads, cleanup) wait out
+  // Google's per-minute quota instead of failing on it.
+  for (let attempt = 1; ; attempt++) {
+    response = await fetch(`${SHEETS}/${config.spreadsheetId}${path}`, {
+      ...init,
+      headers: {
+        authorization: `Bearer ${await tokens.getAccessToken()}`,
+        "content-type": "application/json",
+      },
+    });
+    if (response.status !== 429 || attempt === QUOTA_ATTEMPTS) {
+      break;
+    }
+    await response.body?.cancel();
+    await new Promise((resolve) => setTimeout(resolve, QUOTA_WAIT_MS));
+  }
   if (!response.ok) {
     await response.body?.cancel();
     throw new Error(
@@ -149,8 +164,13 @@ function journal(): Promise<JournalEntry[]> {
   );
 }
 
+/** A contact's row as Google returns it: trailing blank cells left out. */
 function rowOf(contact: Contact): string[] {
-  return WORKSHEET_COLUMNS.map((column) => contact[column]);
+  const row = WORKSHEET_COLUMNS.map((column) => contact[column]);
+  while (row.at(-1) === "") {
+    row.pop();
+  }
+  return row;
 }
 
 beforeAll(async () => {
@@ -179,7 +199,8 @@ beforeAll(async () => {
       body: JSON.stringify({ values: [[...WORKSHEET_COLUMNS]] }),
     },
   );
-}, 60_000);
+  repository = runRepository();
+}, 180_000);
 
 afterAll(async () => {
   if (tab === undefined) {
@@ -205,13 +226,16 @@ afterAll(async () => {
       requests: [{ deleteSheet: { sheetId: tab.sheetId } }],
     }),
   });
-}, 60_000);
+}, 180_000);
 
-describe("live add_contact on an isolated synthetic worksheet", () => {
+describe("live add_contact on an isolated synthetic worksheet", {
+  // Room to wait out Google's per-minute quota.
+  timeout: 120_000,
+}, () => {
   let created: Contact;
 
   it("adds a contact and persists exactly one canonical row, with formula-like values literal", async () => {
-    const result = await addWith(runRepository(), CREATED_INPUT);
+    const result = await addWith(repository, CREATED_INPUT);
 
     expect(result).toMatchObject({ ok: true, outcome: "CREATED" });
     created = (result as { contact: Contact }).contact;
@@ -225,7 +249,7 @@ describe("live add_contact on an isolated synthetic worksheet", () => {
     });
     // Evaluated values: a formula would read back as 2, not "=1+1".
     expect(await storedRows()).toEqual([rowOf(created)]);
-    expect(await runRepository().findById(created.contact_id)).toEqual(created);
+    expect(await repository.findById(created.contact_id)).toEqual(created);
     expect(await journal()).toEqual([
       expect.objectContaining({ status: "SUCCEEDED", attempt_count: 1 }),
     ]);
@@ -233,7 +257,7 @@ describe("live add_contact on an isolated synthetic worksheet", () => {
 
   it("returns duplicate-email candidates without changing the worksheet", async () => {
     const before = await storedRows();
-    const result = await addWith(runRepository(), {
+    const result = await addWith(repository, {
       idempotency_key: KEY_DUPLICATE,
       name: `Other Synthetic ${run}`,
       email: `  LIVE-${run.toUpperCase()}@Example.com `,
@@ -263,7 +287,7 @@ describe("live add_contact on an isolated synthetic worksheet", () => {
   });
 
   it("returns the same contact for an idempotent retry, without a second row", async () => {
-    const result = await addWith(runRepository(), {
+    const result = await addWith(repository, {
       ...CREATED_INPUT,
       name: `  ${CREATED_INPUT.name}  `,
       email: CREATED_INPUT.email.toUpperCase(),
@@ -278,7 +302,7 @@ describe("live add_contact on an isolated synthetic worksheet", () => {
   });
 
   it("reports an idempotency conflict without changing the worksheet", async () => {
-    const result = await addWith(runRepository(), {
+    const result = await addWith(repository, {
       ...CREATED_INPUT,
       name: `Changed Synthetic ${run}`,
     });
@@ -362,7 +386,7 @@ describe("live add_contact on an isolated synthetic worksheet", () => {
 
     // Every later write to this coordinator is refused, with the normal
     // repository; nothing is appended.
-    const blocked = await addWith(runRepository(), {
+    const blocked = await addWith(repository, {
       idempotency_key: KEY_BLOCKED,
       name: `Blocked ${run}`,
       email: `blocked-${run}@example.com`,

@@ -76,6 +76,7 @@ npm run test:live -- test/live/add-contact.live.ts
   - **Seed check.** The configured worksheet reads exactly the same before and after the run.
 - **Cleanup.** The test deletes only the tab it created, after confirming its sheet ID and title, and never touches the seed worksheet.
 - Failure messages carry HTTP status codes only, never the spreadsheet ID, tokens or response bodies. A `403` usually means the service account is still a Viewer.
+- **Quota.** Google's Sheets API allows a limited number of read requests per minute. Running the live checks several times in a row can hit it (`429`). The test's own requests (tab setup, raw reads, cleanup) wait and retry, but a `429` on the adapter's reads fails the test. Wait a minute and run it again. If cleanup ever fails, a `LiveAdd …` tab is left behind: delete it by hand, and only that tab.
 
 ## 3. MCP client demonstration
 
@@ -139,4 +140,13 @@ The demo's coordinator keeps its journal in `wrangler dev`'s local state (`.wran
 
 ## Recorded evidence
 
-Recorded in [PR #41](https://github.com/ashishpadave/google-sheets-mcp/pull/41), without spreadsheet IDs, tokens or credentials.
+Recorded on 2026-12-23 (Windows 11, Node 24.24.0, Wrangler 4.176.2, MCP Inspector 2.20.0) against the dedicated synthetic spreadsheet, with the service account as Editor. Full details are in [PR #41](https://github.com/ashishpadave/google-sheets-mcp/pull/41). Spreadsheet IDs, tokens and credentials are left out.
+
+- `npm run test:live`: 2 files, 16 tests passed (`search.live.ts` 9, `add-contact.live.ts` 7). The run's cleanup deleted its own tab without error; the cleanup step fails the run if it cannot. The seed check passed.
+- MCP Inspector against `wrangler dev --var GOOGLE_SHEET_NAME:AddDemo`:
+  - `tools/list` returned `search_contacts` and `add_contact`.
+  - The add returned `CREATED`, `written: true`, with `contact_id` `47437868-a2dc-50b3-bfa7-29d4cf294c15`, `name` `Demo Add Person`, email `demo.add@example.net`, and the server's `created_at`.
+  - The same command again returned `IDEMPOTENT_REPLAY`, `written: false`, with the identical contact.
+  - A new key with `Demo.Add@Example.NET` returned `DUPLICATE_CONTACT`, `written: false`. Its one candidate was that contact, with statuses name `different`, email `equal`, and phone, company and notes `not_proposed`.
+  - `search_contacts` `query=demo add` returned `count: 1`, so the retry wrote no second row.
+- The Worker log held only request lines. Wrangler's binding table showed the secret as `(hidden)`, and no token, key or contact value appeared.
