@@ -10,20 +10,29 @@
  *
  * Which path serves a request is decided by the SDK from the request itself,
  * so the Worker makes no assumption about whether a handshake is needed.
- * No Durable Object or other shared state is involved.
+ * The MCP protocol itself keeps no Durable Object or other shared state.
  *
  * The SDK's factory receives no Worker `env`, so a handler is built per
  * request around that request's dependencies. Building one is cheap and holds
  * nothing that correctness depends on. The contact repository comes from
  * validated configuration only (`getConfig`); callers cannot choose it.
  *
+ * Writes are forwarded to the single write coordinator Durable Object
+ * (ADR-004), addressed by the configured spreadsheet and worksheet
+ * (`getWriteCoordinator`). The Worker never writes to the sheet itself:
+ * `search_contacts` reads through the repository, `add_contact` calls the
+ * coordinator.
+ *
  * The handler performs no authentication. Bearer-token authentication, origin
  * checks and rate limiting are added in front of it by later issues.
  */
 import { createMcpHandler } from "@modelcontextprotocol/server";
-import { getConfig } from "../config/config";
+import { type AppConfig, getConfig } from "../config/config";
+import { getWriteCoordinator } from "../coordinator/identity";
+import type { WriteCoordinator } from "../coordinator/write-coordinator-object";
 import { getIsolateContactRepository } from "../sheets/google-sheets-contact-repository";
 import { createMcpServer, type McpServerDependencies } from "./server";
+import type { ContactWriter } from "./tools/add-contact";
 
 /** Maximum MCP request body: 32 KiB (operational limits, section 3). */
 export const MAX_REQUEST_BODY_BYTES = 32 * 1024;
@@ -38,12 +47,29 @@ export function createMcpRequestHandler(
   }).fetch;
 }
 
-/** Serves one MCP request with the repository configured in `env`. */
+/**
+ * A contact writer that forwards each add, unchanged, to the coordinator
+ * object for `config`'s spreadsheet and worksheet. The object validates the
+ * request again and returns a plain result (`AddContactResult`).
+ */
+export function durableObjectContactWriter(
+  namespace: DurableObjectNamespace<WriteCoordinator>,
+  config: Pick<AppConfig, "spreadsheetId" | "sheetName">,
+): ContactWriter {
+  const stub = getWriteCoordinator(namespace, config);
+  return {
+    addContact: (input) => stub.addContact(input),
+  };
+}
+
+/** Serves one MCP request with the repository and coordinator in `env`. */
 export function handleMcpRequest(
   request: Request,
-  env: object,
+  env: Env,
 ): Promise<Response> {
   return createMcpRequestHandler({
     contactRepository: () => getIsolateContactRepository(getConfig(env)),
+    contactWriter: () =>
+      durableObjectContactWriter(env.WRITE_COORDINATOR, getConfig(env)),
   })(request);
 }

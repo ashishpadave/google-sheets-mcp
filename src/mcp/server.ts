@@ -4,10 +4,15 @@
  * Called once per request by the Streamable HTTP handler, so every request is
  * served by a fresh instance and no protocol state survives between requests.
  * Tools receive their dependencies from here and never choose a spreadsheet
- * or worksheet themselves.
+ * or worksheet themselves. Reads use the contact repository directly; writes
+ * go only through the contact writer (the write coordinator, ADR-004).
  */
 import { McpServer } from "@modelcontextprotocol/server";
 import type { ContactRepository } from "../application/contacts/contact-repository";
+import {
+  type ContactWriter,
+  registerAddContactTool,
+} from "./tools/add-contact";
 import { registerSearchContactsTool } from "./tools/search-contacts";
 
 export const SERVER_INFO = {
@@ -22,6 +27,11 @@ export interface McpServerDependencies {
    * safe error while discovery still works.
    */
   readonly contactRepository: () => ContactRepository;
+  /**
+   * The write coordinator, resolved when a write tool runs. Every write tool
+   * uses this and never the repository.
+   */
+  readonly contactWriter: () => ContactWriter;
 }
 
 export function createMcpServer(
@@ -29,5 +39,6 @@ export function createMcpServer(
 ): McpServer {
   const server = new McpServer(SERVER_INFO);
   registerSearchContactsTool(server, dependencies.contactRepository);
+  registerAddContactTool(server, dependencies.contactWriter);
   return server;
 }

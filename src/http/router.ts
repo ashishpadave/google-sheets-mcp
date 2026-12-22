@@ -4,7 +4,7 @@
  * Routes:
  * - `/mcp`: MCP Streamable HTTP endpoint. Methods, content negotiation and
  *   protocol errors are handled by the MCP SDK. Tools use the configuration
- *   in `env`.
+ *   and the write coordinator binding in `env`.
  * - `GET /health`: liveness check. Touches no external service.
  */
 import { handleMcpRequest } from "../mcp/handler";
@@ -14,7 +14,7 @@ export const MCP_PATH = "/mcp";
 
 export async function handleRequest(
   request: Request,
-  env: object,
+  env: Env,
 ): Promise<Response> {
   const { pathname } = new URL(request.url);
 
