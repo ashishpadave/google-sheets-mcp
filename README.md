@@ -142,6 +142,17 @@ Failures raise a `GoogleAuthError`, with a `code` from the architecture's error 
 
 **Cross-request sharing in `workerd`.** The Python spike found that a Worker request cannot safely wait on I/O that belongs to another request ([findings](docs/architecture/evidence/technical-findings.md#cpython-and-workerd-differences)). The shared exchange therefore resolves to plain values only, with the response body read by the request that sent it. Each caller waits under its own deadline. An exchange still unfinished at its deadline, for example because the request that started it was cancelled, is abandoned and the next caller starts a new one. The `auth-integration` test confirms that separate concurrent Worker requests in one local isolate share the exchange without cross-request errors. Behaviour across isolates, eviction and Cloudflare's production runtime needs a deployed environment (validation plan GS-04).
 
+### Contact domain
+
+[`src/domain/contacts/`](src/domain/contacts/) holds the contact model and the rules every later operation and repository relies on. It is pure TypeScript and depends only on Zod and `uuid`: no Google Sheets, MCP transport, Durable Objects or persistence. A Biome `noRestrictedImports` rule on `src/domain/` fails the lint if anything else is imported.
+
+- **Model.** A `Contact` has `contact_id`, `name`, `email`, `phone`, `company`, `notes`, `created_at` and `updated_at`, all strings. An absent optional value is `""`, as in the worksheet; `updated_at` is `""` until the contact is first modified. `contact_id`, `created_at` and `updated_at` are server-managed. `record_version` is derived, not stored.
+- **Normalization.** Surrounding whitespace is trimmed from every field, and email is lowercased. Internal whitespace, phone punctuation and the text of names and companies are kept as entered (no reformatting, transliteration or Unicode normalization). Normalization is idempotent.
+- **Validation.** Zod schemas for a stored contact (`contactSchema`, which requires already-normalized values), `add_contact` input (`addContactInputSchema`), enhancement field values (`contactEnhancementFieldsSchema`) and idempotency keys. Input schemas normalize first, then check the [approved limits](docs/requirements/operational-limits.md#1-input-limits), counted in Unicode characters after trimming. Name is required, and email or phone is required. Email syntax is checked with Zod's email pattern, which accepts ASCII addresses only. Control characters (Unicode category Cc) are rejected, except tab, line feed and carriage return inside notes. Unknown keys, including `contact_id`, `created_at`, `updated_at` and `record_version`, are rejected. An enhancement value must be non-blank: clearing a field is not an enhancement.
+- **Duplicate email comparison.** `normalizeEmailForComparison` trims and lowercases only. Dots, plus-addressing and provider-specific rules are left alone (FR-08).
+- **Contact IDs.** `deriveContactId(idempotencyKey)` returns the UUID v5 of the idempotency key (lowercase text form) in the application namespace **`9b2ded98-2489-4f9a-93de-83818c7a0a9f`** (`CONTACT_ID_NAMESPACE`). This value must never change: stored IDs were derived with it, and a retried add must derive the same ID to find a contact it already appended (ADR-003).
+- **Record version.** `generateRecordVersion(contact)` is SHA-256, as 64 lowercase hex digits, of the UTF-8 bytes of `JSON.stringify` over `contact_id`, `name`, `email`, `phone`, `company`, `notes`, `updated_at`, in that order ([operational limits, section 5](docs/requirements/operational-limits.md#5-record-version-fingerprint)). `created_at`, row numbers and formatting are excluded. It detects stale previews; it is not an authorization credential.
+
 ### Test and check
 
 ```sh
@@ -155,7 +166,8 @@ npm run check       # generated types up to date + format:check + lint + typeche
 - Tests run inside the Workers runtime through [`@cloudflare/vitest-plugin`](https://developers.cloudflare.com/workers/testing/vitest-integration/), configured from `wrangler.jsonc`. They call the Worker's own `fetch` handler, and the MCP tests drive it with the official MCP client on both protocol paths. They need no credentials or network access.
 - Google authentication tests generate a throwaway RSA key with Web Crypto on each run and answer token requests with a mock `fetch`. They verify the JWT's signature, check that no secret reaches an error, and fail if anything is written to the console.
 - A second Vitest project, `auth-integration`, sends concurrent requests to a test-only Worker entry ([`test/integration/token-worker.ts`](test/integration/token-worker.ts)) in the same workerd isolate. Its global `fetch` reaches a Node.js mock of Google's token endpoint (Miniflare's outbound service), which verifies the assertion. The test checks that concurrent requests share one exchange, that a failure is not cached, and that later requests reuse the token. `wrangler.jsonc` still points at `src/index.ts`.
-- [Biome](https://biomejs.dev/) formats and lints TypeScript and JSON ([`biome.json`](biome.json)). It uses Biome's recommended rules, with one exception: `useLiteralKeys` is off, because it conflicts with TypeScript's `noPropertyAccessFromIndexSignature`. Markdown, the generated types file and `spikes/` are excluded.
+- Contact domain tests ([`test/domain/`](test/domain/)) cover each schema, field boundary, business invariant and normalization rule. Expected contact IDs and record versions are fixed values computed independently with Node.js `crypto`, so a change to the namespace or the serialization fails the tests.
+- [Biome](https://biomejs.dev/) formats and lints TypeScript and JSON ([`biome.json`](biome.json)). It uses Biome's recommended rules, with one exception: `useLiteralKeys` is off, because it conflicts with TypeScript's `noPropertyAccessFromIndexSignature`. An override restricts imports in `src/domain/` to `zod`, `uuid` and the domain's own modules. Markdown, the generated types file and `spikes/` are excluded.
 - **Worker code cannot use Node.js-only APIs.** `tsconfig.json` checks `src/` against the generated `workerd` runtime types only, so `node:*` modules, `process` and `Buffer` fail to compile. The `nodejs_compat` flag is not enabled. Note that recent `workerd` releases expose some `node:*` modules even without it, so the type check is the guard. Tests and `vitest.config.ts` have their own configs ([`test/tsconfig.json`](test/tsconfig.json), [`tsconfig.node.json`](tsconfig.node.json)).
 - [`worker-configuration.d.ts`](worker-configuration.d.ts) is generated. After changing `wrangler.jsonc`, run `npm run types` and commit the result. `npm run check` fails if the file is out of date.
 
@@ -171,8 +183,11 @@ src/
   config/config.ts    Validated runtime configuration and ConfigurationError
   google/             Service-account authentication: PEM decoding, RS256 JWT,
                       token exchange, per-isolate access-token provider, errors
+  domain/contacts/    Contact model, Zod schemas, normalization, contact IDs and
+                      record-version fingerprint; no infrastructure dependencies
 test/                 Vitest tests, run in workerd (helpers/ holds test fixtures;
-                      integration/ holds the cross-request auth test)
+                      integration/ holds the cross-request auth test; domain/
+                      holds the contact domain tests)
 biome.json            Biome formatting and lint configuration
 wrangler.jsonc        Wrangler configuration (local development; no bindings)
 .dev.vars.example     Placeholder local configuration; copy to .dev.vars
@@ -199,7 +214,7 @@ Not part of the current work. There is no deploy script, and `wrangler.jsonc` di
 
 The MVP requirements, tool contracts and Google Sheets consistency rules remain the functional baseline. Architecture documents and ADRs reflect the approved TypeScript/Cloudflare Workers direction.
 
-Milestone 1 is in progress. The TypeScript Worker foundation ([#16](https://github.com/ashishpadave/google-sheets-mcp/issues/16)) provides the project tooling, local `wrangler dev` execution, tests in the Workers runtime and a stateless MCP endpoint with no tools. Configuration validation and Google service-account authentication ([#20](https://github.com/ashishpadave/google-sheets-mcp/issues/20)) are implemented and unit-tested, and not yet used by any route.
+Milestone 1 is in progress. The TypeScript Worker foundation ([#16](https://github.com/ashishpadave/google-sheets-mcp/issues/16)) provides the project tooling, local `wrangler dev` execution, tests in the Workers runtime and a stateless MCP endpoint with no tools. Configuration validation and Google service-account authentication ([#20](https://github.com/ashishpadave/google-sheets-mcp/issues/20)) are implemented and unit-tested, and not yet used by any route. The contact domain model, validation and canonicalization ([#22](https://github.com/ashishpadave/google-sheets-mcp/issues/22)) are implemented and unit-tested, and not yet used by any tool.
 
 Next: the CRM tools, endpoint authentication and the Google Sheets adapter, each in its own issue, built on this foundation.
 
