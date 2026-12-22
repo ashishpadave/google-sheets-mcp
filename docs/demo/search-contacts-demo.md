@@ -17,7 +17,7 @@ Use synthetic data only. Never point this at a spreadsheet holding real people's
 2. Create a new, dedicated Google spreadsheet.
 3. Rename its first tab to `Contacts` (or the name you will put in `GOOGLE_SHEET_NAME`). Use **File → Import → Upload** with [`synthetic-contacts.csv`](synthetic-contacts.csv), choose **Replace current sheet**, and **clear "Convert text to numbers, dates and formulas"**. If that option is left on, Sheets turns phone numbers such as `+44 20 7946 0101` into formulas and timestamps into dates. The adapter then rejects those rows (`SHEET_SCHEMA_MISMATCH`), as it should.
 4. Add a second tab named exactly `BadHeader`, with `contact_id`, `name` and `email` in A1:C1 and nothing else. The live check uses it to confirm that a non-contract header is rejected.
-5. Share the spreadsheet with the service account's `client_email`. **Viewer** is enough for search. Later write tools will need Editor.
+5. Share the spreadsheet with the service account's `client_email`. **Viewer** is enough for search. `add_contact` needs **Editor** (see the README's [MCP tools](../../README.md#mcp-tools) section).
 
 The seed holds 25 fictional contacts: three named ones and 22 `Demo Contact NN` rows at `Synthetic Demo Ltd`. Emails use the reserved `example.com`, `example.org` and `example.net` domains. Phone numbers are in Ofcom's drama range (`+44 20 7946 0xxx`) or the US `555-01xx` fictional range. `test/demo/synthetic-contacts.test.ts` checks that every row is a canonical contact.
 

@@ -2,7 +2,7 @@
 
 A model-independent Model Context Protocol (MCP) server that exposes a small, controlled set of contact-management operations backed by a designated Google Sheet.
 
-**Project status:** MVP 0.1 requirements approved; TypeScript/Cloudflare Workers architecture approved 2026-12-22. Implementation has started: the Worker foundation, a stateless MCP endpoint, configuration validation, Google service-account authentication, the contact domain model, the Google Sheets repository adapter, the write journal model and the write coordinator Durable Object are in place. Of the CRM tools, read-only `search_contacts` is implemented; `add_contact` and `enhance_contact` are planned and not yet implemented (see [Development](#development)).
+**Project status:** MVP 0.1 requirements approved; TypeScript/Cloudflare Workers architecture approved 2026-12-22. Implementation has started: the Worker foundation, a stateless MCP endpoint, configuration validation, Google service-account authentication, the contact domain model, the Google Sheets repository adapter, the write journal model and the write coordinator Durable Object are in place. Of the CRM tools, read-only `search_contacts` and `add_contact` (through the write coordinator) are implemented; `enhance_contact` is planned and not yet implemented (see [Development](#development)).
 
 > Independent portfolio demonstration; not a client engagement.
 
@@ -13,7 +13,7 @@ Small teams often maintain contact records in Google Sheets. This project explor
 ## MVP capabilities
 
 - `search_contacts` (implemented): case-insensitive partial search across name, email, phone and company.
-- `add_contact` (planned): validate and add a contact; detect matching email addresses and return candidates/comparison details rather than silently merging.
+- `add_contact` (implemented): validate and add a contact; detect matching email addresses and return candidates/comparison details rather than silently merging.
 - `enhance_contact` (planned): update an explicitly selected existing contact only after user confirmation, filling blank fields by default and requiring explicit selection to replace populated values.
 - Restrict access to one configured spreadsheet and worksheet.
 - Require bearer-token authentication at the remote MCP endpoint.
@@ -61,7 +61,7 @@ No Docker deployment, PostgreSQL, Redis, Cloudflare Tunnel or Caddy is used.
 
 ## Development
 
-Everything below runs locally, and nothing is deployed. No Cloudflare account is needed. The tests need no Google credentials or network access, and `npm run dev` starts without them. Only a `search_contacts` call reads the [configuration](#configuration); without it, the call returns a `CONFIGURATION_ERROR` tool error.
+Everything below runs locally, and nothing is deployed. No Cloudflare account is needed. The tests need no Google credentials or network access, and `npm run dev` starts without them. Only a tool call (`search_contacts` or `add_contact`) reads the [configuration](#configuration); without it, the call returns a `CONFIGURATION_ERROR` tool error.
 
 ### Prerequisites
 
@@ -88,7 +88,7 @@ This starts the Worker under `wrangler dev` on the local Workers runtime (`worke
 | Route | Behaviour |
 |---|---|
 | `GET /health` | `200 {"status":"ok"}`. Calls no external service |
-| `POST /mcp` | MCP Streamable HTTP endpoint, stateless. Serves the [`search_contacts`](#mcp-tools) tool |
+| `POST /mcp` | MCP Streamable HTTP endpoint, stateless. Serves the [`search_contacts` and `add_contact`](#mcp-tools) tools |
 | anything else | `404` with a JSON error |
 
 Check it with an MCP client such as MCP Inspector (Streamable HTTP, URL `http://localhost:8787/mcp`), or with curl:
@@ -155,7 +155,7 @@ Failures raise a `GoogleAuthError`, with a `code` from the architecture's error 
 
 ### Google Sheets contact repository
 
-Application code reaches contacts only through the `ContactRepository` port in [`src/application/contacts/`](src/application/contacts/contact-repository.ts): `findAll`, `findById`, `append` and `update`. The port carries no Google types, ranges or row numbers, and a Biome rule stops `src/application/` from importing Google, Sheets or transport code. [`src/sheets/`](src/sheets/) implements it against the Sheets API v4 with `fetch`; no Google client library is used. `search_contacts` reads through `findAll`. Only the [write coordinator](#write-coordinator) calls `append`; no tool writes yet.
+Application code reaches contacts only through the `ContactRepository` port in [`src/application/contacts/`](src/application/contacts/contact-repository.ts): `findAll`, `findById`, `append` and `update`. The port carries no Google types, ranges or row numbers, and a Biome rule stops `src/application/` from importing Google, Sheets or transport code. [`src/sheets/`](src/sheets/) implements it against the Sheets API v4 with `fetch`; no Google client library is used. `search_contacts` reads through `findAll`. Only the [write coordinator](#write-coordinator) calls `append`; `add_contact` reaches it through the Durable Object, never the repository.
 
 **Worksheet contract.** The configured worksheet's row 1 must be exactly `contact_id`, `name`, `email`, `phone`, `company`, `notes`, `created_at`, `updated_at`, in columns A to H, with nothing after column H. Contacts start at row 2. The adapter checks that the worksheet exists (as a grid sheet, title matched exactly) and that the header is exact. A missing, extra, renamed, reordered or differently cased header fails with `SHEET_SCHEMA_MISMATCH` (`HEADER_MISMATCH`). The adapter never creates, repairs or reorders a worksheet. To set one up, type the eight headers into row 1 by hand.
 
@@ -191,6 +191,73 @@ Failures are tool errors (`isError: true`) with the text `{"error":{"code":"…"
 
 The tool receives the repository from `getIsolateContactRepository(getConfig(env))`, so only the configured spreadsheet and worksheet are used. Configuration is resolved when the tool is called, so discovery works without it. To try it with a synthetic spreadsheet in MCP Inspector or Claude Desktop, see the [search demo](docs/demo/search-contacts-demo.md).
 
+**`add_contact`** (writes, through the [write coordinator](#write-coordinator)). It adds one contact, unless the idempotency key was already used or contacts with the same email exist.
+
+| Argument | Rules |
+|---|---|
+| `idempotency_key` | Required UUID, generated by the client. Trimmed and lowercased, so letter case does not matter |
+| `name` | Required. Trimmed; 1–200 characters |
+| `email` | Optional. Trimmed and lowercased; a valid ASCII address, at most 254 characters |
+| `phone` | Optional. Trimmed; at most 50 characters |
+| `company` | Optional. Trimmed; at most 200 characters |
+| `notes` | Optional. Trimmed; at most 2,000 characters; tab and line breaks allowed |
+
+Email or phone is required. The SDK validates arguments with the domain's canonical `addContactInputSchema` before the tool runs, so any other argument is rejected: the server-managed `contact_id`, `created_at`, `updated_at` and `record_version`, and any spreadsheet, worksheet or range. Blank optional values are stored as empty.
+
+**Idempotency lifecycle.** The client generates one new UUID for each logical add and sends the same key, with the same values, for every retry of that add (after a timeout, a lost response or an `INTERNAL_ERROR`). The contact ID is derived from the key (UUID v5), so a retry finds the contact an earlier attempt created and returns it without writing. Reusing a key with different values is an `IDEMPOTENCY_CONFLICT`. A new contact always needs a new key.
+
+**Duplicates.** If no contact has the key's contact ID and one or more contacts have the same email (trimmed and lowercased; phone numbers are not compared), nothing is appended and nothing is changed. The result lists every matching contact, in worksheet order, with a comparison of each field (`missing`: the contact's value is blank; `equal`; `different`; `not_proposed`: the add gives no value) and the contact's `record_version`, which a later `enhance_contact` call will need. A duplicate result is not a saved contact.
+
+Results are `structuredContent`, repeated as JSON text, with `written` true only when this call appended a row:
+
+| `outcome` | Meaning | Other fields |
+|---|---|---|
+| `CREATED` | Exactly one row was appended | `contact` (the eight fields), `operation_id` (the journal entry) |
+| `IDEMPOTENT_REPLAY` | A retry of an add that already succeeded; nothing written | `contact` (the stored contact) |
+| `DUPLICATE_CONTACT` | Contacts with the same email exist; nothing written or changed | `candidates`: `[{ contact, record_version, fields: { name: { status, existing, proposed }, … } }]` |
+
+Failures are tool errors, as for `search_contacts`, with a fixed message per code:
+
+| Code | When | Extra field |
+|---|---|---|
+| `VALIDATION_ERROR` | The coordinator's own re-validation failed (the SDK normally rejects first) | |
+| `IDEMPOTENCY_CONFLICT` | The key's contact exists with different values. Nothing written | `contact_id` |
+| `WRITE_UNRESOLVED` | This add's outcome could not be established, or an earlier unresolved write blocks all writes until an operator resolves it. Retry only with the same key | `operation_id`, when this add was journaled |
+| `CONFIGURATION_ERROR`, `SHEET_NOT_FOUND`, `SHEET_SCHEMA_MISMATCH` | Configuration, sharing or worksheet contract problem | `operation_id`, if the append itself was refused |
+| `UPSTREAM_RATE_LIMITED`, `UPSTREAM_TIMEOUT`, `UPSTREAM_UNAVAILABLE` | Google could not serve the request | as above |
+| `INTERNAL_ERROR` | Anything else, including a failed call to the Durable Object | |
+
+Each failure logs one line with the tool, the code and, when there is one, the `operation_id`: never contact values, the idempotency key, credentials or Google's response text. A duplicate result logs nothing.
+
+The tool only forwards: the Worker builds the coordinator address from validated configuration and calls the Durable Object's `addContact`, which re-validates the input and runs the idempotency check, the duplicate check and the journaled append in its serialized critical section ([ADR-004](docs/architecture/decisions/ADR-004-durable-object-write-coordinator.md)). The tool module never calls the repository. `search_contacts` keeps its direct read path and never touches the coordinator.
+
+Example invocation, with `npm run dev` running and `.dev.vars` pointing at a synthetic spreadsheet shared with the service account as **Editor** (MCP Inspector CLI, as in the [search demo](docs/demo/search-contacts-demo.md)):
+
+```sh
+INSPECT="npx -y @modelcontextprotocol/inspector@2.20.0 --cli http://127.0.0.1:8787/mcp --transport http"
+KEY=$(node -e "console.log(crypto.randomUUID())")
+$INSPECT --method tools/call --tool-name add_contact \
+  --tool-arg idempotency_key=$KEY --tool-arg "name=Demo Contact 99" \
+  --tool-arg email=demo99@example.com --tool-arg "company=Synthetic Demo Ltd"
+# Run the same command again with the same KEY: outcome IDEMPOTENT_REPLAY, nothing written.
+# With a new KEY and the same email: outcome DUPLICATE_CONTACT, nothing written.
+```
+
+A `CREATED` result looks like this (values abbreviated):
+
+```json
+{
+  "outcome": "CREATED",
+  "written": true,
+  "contact": {
+    "contact_id": "…", "name": "Demo Contact 99", "email": "demo99@example.com",
+    "phone": "", "company": "Synthetic Demo Ltd", "notes": "",
+    "created_at": "2026-12-23T10:00:00.000Z", "updated_at": ""
+  },
+  "operation_id": "…"
+}
+```
+
 ### Write journal model
 
 [`src/domain/journal/`](src/domain/journal/) defines the write coordinator's journal entries and their status rules ([ADR-004](docs/architecture/decisions/ADR-004-durable-object-write-coordinator.md#persistent-minimal-journal)). It is the contract only, in pure TypeScript and Zod: no Durable Object storage, queue, Sheets call, reconciliation or resolution tooling. Those arrive with the write coordinator.
@@ -222,7 +289,7 @@ Retention and pruning, storage keys, the "never sent" record and the evidence ru
 
 ### Write coordinator
 
-Every application write goes through one Durable Object ([ADR-004](docs/architecture/decisions/ADR-004-durable-object-write-coordinator.md)). Its logic is the Cloudflare-free `ContactWriteCoordinator` in [`src/application/writes/`](src/application/writes/), which uses the `ContactRepository` port and a `JournalStore` port. [`src/coordinator/`](src/coordinator/) adapts it to Cloudflare: the `WriteCoordinator` Durable Object class, the journal in the object's durable storage, and the object's identity. No route, MCP tool or administrative method reaches it yet; the `add_contact` MCP tool (a later issue) will be its first caller.
+Every application write goes through one Durable Object ([ADR-004](docs/architecture/decisions/ADR-004-durable-object-write-coordinator.md)). Its logic is the Cloudflare-free `ContactWriteCoordinator` in [`src/application/writes/`](src/application/writes/), which uses the `ContactRepository` port and a `JournalStore` port. [`src/coordinator/`](src/coordinator/) adapts it to Cloudflare: the `WriteCoordinator` Durable Object class, the journal in the object's durable storage, and the object's identity. The `add_contact` MCP tool is its only caller: the Worker forwards each validated add to the object with `durableObjectContactWriter` ([`src/mcp/handler.ts`](src/mcp/handler.ts)). No route or administrative method reaches it.
 
 **Binding and identity.** `wrangler.jsonc` binds the class `WriteCoordinator` as `WRITE_COORDINATOR`, created by migration `v1` with SQLite-backed storage. `getWriteCoordinator` addresses the object named `JSON.stringify([spreadsheetId, sheetName])`, from validated configuration only: no version, deployment ID or timestamp. The class name, binding, namespace and naming scheme hold the journal, so changing any of them is a planned migration, not a routine edit. Changing the configured spreadsheet or worksheet addresses a different coordinator; an operator must first confirm the current one holds no `PENDING` or `UNRESOLVED` entry.
 
@@ -282,6 +349,7 @@ npm run test:live   # live Google Sheets read check; needs .dev.vars (not part o
 ```
 
 - Tests run inside the Workers runtime through [`@cloudflare/vitest-plugin`](https://developers.cloudflare.com/workers/testing/vitest-integration/), configured from `wrangler.jsonc`. They call the Worker's own `fetch` handler, and the MCP tests drive it with the official MCP client on both protocol paths. They need no credentials or network access. Wrangler loads a local `.dev.vars` even into tests, so [`vitest.config.ts`](vitest.config.ts) blanks all four configuration bindings and answers every outbound `fetch` with an error. Local credentials therefore never reach the ordinary suite.
+- `add_contact` MCP tests ([`test/mcp/add-contact-tool.test.ts`](test/mcp/add-contact-tool.test.ts)) cover discovery and invocation on both protocol eras, every invalid-input class (including unknown and server-managed fields), creation, idempotent replay, duplicate candidates and previews, and the mapping of `IDEMPOTENCY_CONFLICT`, `WRITE_UNRESOLVED`, upstream, configuration and internal failures. They run the real coordinator logic over an in-memory journal and sheet, once over the Sheets adapter (one append, search still on its read path), and once against the real Durable Object to show the add reaches it. They also check that no contact value, token or error message reaches a result or a log line.
 - `search_contacts` tests cover the application service ([`test/application/`](test/application/)): each field, case, trimming, notes exclusion, limits, input validation, and propagation of repository errors. They also cover the MCP tool ([`test/mcp/`](test/mcp/)): discovery and invocation on both protocol eras, invalid input, empty results and safe error mapping. One set runs the tool over the real Sheets adapter and an in-memory Sheets API, to confirm it only reads.
 - `npm run test:live` ([`vitest.live.config.ts`](vitest.live.config.ts), [`test/live/`](test/live/)) runs the read path against a real, dedicated synthetic spreadsheet, with the credentials in `.dev.vars`. `npm test` and `npm run check` never run it. See the [search demo](docs/demo/search-contacts-demo.md).
 - Google authentication tests generate a throwaway RSA key with Web Crypto on each run and answer token requests with a mock `fetch`. They verify the JWT's signature, check that no secret reaches an error, and fail if anything is written to the console.
@@ -303,7 +371,7 @@ src/
   http/responses.ts   JSON response helpers for non-MCP routes
   mcp/handler.ts      Stateless MCP Streamable HTTP handler
   mcp/server.ts       Per-request MCP server factory; registers the tools
-  mcp/tools/          One module per MCP tool (search_contacts)
+  mcp/tools/          One module per MCP tool (search_contacts, add_contact)
   mcp/tool-errors.ts  Safe tool-error mapping and logging
   config/config.ts    Validated runtime configuration and ConfigurationError
   google/             Service-account authentication: PEM decoding, RS256 JWT,
@@ -358,9 +426,9 @@ Milestone 1 is in progress. The TypeScript Worker foundation ([#16](https://gith
 
 Milestone 2 has started. The contact repository port and the Google Sheets adapter ([#24](https://github.com/ashishpadave/google-sheets-mcp/issues/24)) are implemented and tested against a mocked Sheets API. `search_contacts` reads through them; only the write coordinator writes through them.
 
-Milestone 3 has started. The write journal model and its status-transition rules ([#26](https://github.com/ashishpadave/google-sheets-mcp/issues/26)) are defined and unit-tested. The write coordinator Durable Object ([#34](https://github.com/ashishpadave/google-sheets-mcp/issues/34)) persists and uses them: serialized writes, the journal in durable storage, reconciliation and the unresolved-write block. No tool calls it yet. Read-only `search_contacts` ([#30](https://github.com/ashishpadave/google-sheets-mcp/issues/30)) is implemented and covered by automated tests. Its live Google Sheets check and client demonstration are reproducible with the [search demo](docs/demo/search-contacts-demo.md). Their recorded evidence is in the issue's pull request.
+Milestone 3 has started. The write journal model and its status-transition rules ([#26](https://github.com/ashishpadave/google-sheets-mcp/issues/26)) are defined and unit-tested. The write coordinator Durable Object ([#34](https://github.com/ashishpadave/google-sheets-mcp/issues/34)) persists and uses them: serialized writes, the journal in durable storage, reconciliation and the unresolved-write block. The `add_contact` MCP tool ([#36](https://github.com/ashishpadave/google-sheets-mcp/issues/36)) forwards every add to it. Read-only `search_contacts` ([#30](https://github.com/ashishpadave/google-sheets-mcp/issues/30)) is implemented and covered by automated tests. Its live Google Sheets check and client demonstration are reproducible with the [search demo](docs/demo/search-contacts-demo.md). Their recorded evidence is in the issue's pull request.
 
-Next: the write tools on top of the coordinator, the deployed persistence test, the operator resolution mechanism and endpoint authentication, each in its own issue, built on this foundation.
+Next: `enhance_contact` on top of the coordinator, the deployed persistence test, the operator resolution mechanism and endpoint authentication, each in its own issue, built on this foundation.
 
 ## Licence
 
