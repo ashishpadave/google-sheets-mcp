@@ -61,7 +61,7 @@ No Docker deployment, PostgreSQL, Redis, Cloudflare Tunnel or Caddy is used.
 
 ## Development
 
-Everything below runs locally. No Cloudflare account, Google credentials or network services are needed, and nothing is deployed. Nothing in the Worker reads the [configuration](#configuration) yet, so `npm run dev` and the tests work without it.
+Everything below runs locally, and nothing is deployed. No Cloudflare account is needed. The tests need no Google credentials or network access, and `npm run dev` starts without them. Only a `search_contacts` call reads the [configuration](#configuration); without it, the call returns a `CONFIGURATION_ERROR` tool error.
 
 ### Prerequisites
 
@@ -88,7 +88,7 @@ This starts the Worker under `wrangler dev` on the local Workers runtime (`worke
 | Route | Behaviour |
 |---|---|
 | `GET /health` | `200 {"status":"ok"}`. Calls no external service |
-| `POST /mcp` | MCP Streamable HTTP endpoint, stateless. No tools are registered yet |
+| `POST /mcp` | MCP Streamable HTTP endpoint, stateless. Serves the [`search_contacts`](#mcp-tools) tool |
 | anything else | `404` with a JSON error |
 
 Check it with an MCP client such as MCP Inspector (Streamable HTTP, URL `http://localhost:8787/mcp`), or with curl:
@@ -155,7 +155,7 @@ Failures raise a `GoogleAuthError`, with a `code` from the architecture's error 
 
 ### Google Sheets contact repository
 
-Application code reaches contacts only through the `ContactRepository` port in [`src/application/contacts/`](src/application/contacts/contact-repository.ts): `findAll`, `findById`, `append` and `update`. The port carries no Google types, ranges or row numbers, and a Biome rule stops `src/application/` from importing Google, Sheets or transport code. [`src/sheets/`](src/sheets/) implements it against the Sheets API v4 with `fetch`; no Google client library is used. Nothing calls it yet: the CRM tools and the write coordinator arrive in later issues.
+Application code reaches contacts only through the `ContactRepository` port in [`src/application/contacts/`](src/application/contacts/contact-repository.ts): `findAll`, `findById`, `append` and `update`. The port carries no Google types, ranges or row numbers, and a Biome rule stops `src/application/` from importing Google, Sheets or transport code. [`src/sheets/`](src/sheets/) implements it against the Sheets API v4 with `fetch`; no Google client library is used. `search_contacts` reads through `findAll`. Nothing writes yet: the write tools and the write coordinator arrive in later issues.
 
 **Worksheet contract.** The configured worksheet's row 1 must be exactly `contact_id`, `name`, `email`, `phone`, `company`, `notes`, `created_at`, `updated_at`, in columns A to H, with nothing after column H. Contacts start at row 2. The adapter checks that the worksheet exists (as a grid sheet, title matched exactly) and that the header is exact. A missing, extra, renamed, reordered or differently cased header fails with `SHEET_SCHEMA_MISMATCH` (`HEADER_MISMATCH`). The adapter never creates, repairs or reorders a worksheet. To set one up, type the eight headers into row 1 by hand.
 
@@ -175,6 +175,21 @@ Application code reaches contacts only through the `ContactRepository` port in [
 - A worksheet deleted after the check makes that range request fail, so nothing is written.
 - Any failure clears the cache, and failures are never cached.
 - A new isolate checks again.
+
+### MCP tools
+
+**`search_contacts`** (read-only). It finds contacts whose name, email, phone or company contains the query, ignoring case. Notes are not searched.
+
+| Argument | Rules |
+|---|---|
+| `query` | Required string. It is trimmed and must then be 1–200 characters. Inner spaces and punctuation are kept |
+| `limit` | Optional integer from 1 to 100. Default 20 |
+
+Any other argument is rejected, so a caller cannot choose a spreadsheet, worksheet or range. The result is `{ "contacts": [...], "count": n }`, as `structuredContent` and as JSON text. Contacts keep worksheet order and hold exactly the eight documented fields. No match is a valid empty result. The search reads the whole worksheet through the repository, at most 5,000 contacts, and filters in [`src/application/contacts/search-contacts.ts`](src/application/contacts/search-contacts.ts). A worksheet over capacity, or one with a malformed row, fails the call rather than returning partial results.
+
+Failures are tool errors (`isError: true`) with the text `{"error":{"code":"…","message":"…"}}`. The code comes from the [architecture's error model](docs/architecture/architecture.md#10-error-model), and the message is fixed text. Invalid arguments are rejected by the MCP SDK before the tool runs, and the message names the rule, not the value. Each failure logs one line holding the tool, code and repository reason, never contact data, credentials or configured values.
+
+The tool receives the repository from `getIsolateContactRepository(getConfig(env))`, so only the configured spreadsheet and worksheet are used. Configuration is resolved when the tool is called, so discovery works without it. To try it with a synthetic spreadsheet and MCP Inspector, see the [search demo](docs/demo/search-contacts-demo.md).
 
 ### Write journal model
 
@@ -213,9 +228,12 @@ npm run typecheck   # strict TypeScript: Worker code, tests and tooling
 npm run lint        # Biome lint (recommended rules)
 npm run format      # apply Biome formatting; format:check only verifies
 npm run check       # generated types up to date + format:check + lint + typecheck + tests
+npm run test:live   # live Google Sheets read check; needs .dev.vars (not part of check)
 ```
 
-- Tests run inside the Workers runtime through [`@cloudflare/vitest-plugin`](https://developers.cloudflare.com/workers/testing/vitest-integration/), configured from `wrangler.jsonc`. They call the Worker's own `fetch` handler, and the MCP tests drive it with the official MCP client on both protocol paths. They need no credentials or network access.
+- Tests run inside the Workers runtime through [`@cloudflare/vitest-plugin`](https://developers.cloudflare.com/workers/testing/vitest-integration/), configured from `wrangler.jsonc`. They call the Worker's own `fetch` handler, and the MCP tests drive it with the official MCP client on both protocol paths. They need no credentials or network access. Wrangler loads a local `.dev.vars` even into tests, so [`vitest.config.ts`](vitest.config.ts) blanks all four configuration bindings and answers every outbound `fetch` with an error. Local credentials therefore never reach the ordinary suite.
+- `search_contacts` tests cover the application service ([`test/application/`](test/application/)): each field, case, trimming, notes exclusion, limits, input validation, and propagation of repository errors. They also cover the MCP tool ([`test/mcp/`](test/mcp/)): discovery and invocation on both protocol eras, invalid input, empty results and safe error mapping. One set runs the tool over the real Sheets adapter and an in-memory Sheets API, to confirm it only reads.
+- `npm run test:live` ([`vitest.live.config.ts`](vitest.live.config.ts), [`test/live/`](test/live/)) runs the read path against a real, dedicated synthetic spreadsheet, with the credentials in `.dev.vars`. `npm test` and `npm run check` never run it. See the [search demo](docs/demo/search-contacts-demo.md).
 - Google authentication tests generate a throwaway RSA key with Web Crypto on each run and answer token requests with a mock `fetch`. They verify the JWT's signature, check that no secret reaches an error, and fail if anything is written to the console.
 - A second Vitest project, `auth-integration`, sends concurrent requests to a test-only Worker entry ([`test/integration/token-worker.ts`](test/integration/token-worker.ts)) in the same workerd isolate. Its global `fetch` reaches a Node.js mock of Google's token endpoint (Miniflare's outbound service), which verifies the assertion. The test checks that concurrent requests share one exchange, that a failure is not cached, and that later requests reuse the token. `wrangler.jsonc` still points at `src/index.ts`.
 - Contact domain tests ([`test/domain/`](test/domain/)) cover each schema, field boundary, business invariant and normalization rule. Expected contact IDs and record versions are fixed values computed independently with Node.js `crypto`, so a change to the namespace or the serialization fails the tests.
@@ -233,7 +251,9 @@ src/
   http/router.ts      Routes /mcp and /health; JSON 404/405
   http/responses.ts   JSON response helpers for non-MCP routes
   mcp/handler.ts      Stateless MCP Streamable HTTP handler
-  mcp/server.ts       Per-request MCP server factory; tools are registered here later
+  mcp/server.ts       Per-request MCP server factory; registers the tools
+  mcp/tools/          One module per MCP tool (search_contacts)
+  mcp/tool-errors.ts  Safe tool-error mapping and logging
   config/config.ts    Validated runtime configuration and ConfigurationError
   google/             Service-account authentication: PEM decoding, RS256 JWT,
                       token exchange, per-isolate access-token provider, errors
@@ -242,18 +262,22 @@ src/
   domain/journal/     Write journal entry model, schemas and status-transition
                       rules (ADR-004); no storage or execution
   application/contacts/
-                      ContactRepository port and ContactRepositoryError
+                      ContactRepository port and ContactRepositoryError;
+                      search-contacts.ts, the search use case
   sheets/             Google Sheets adapter: worksheet contract and row mapping,
                       Sheets API client (timeouts, read retries), repository
 test/                 Vitest tests, run in workerd (helpers/ holds test fixtures;
                       integration/ holds the cross-request auth test; domain/
-                      holds the contact domain tests; sheets/ the adapter tests)
+                      holds the contact domain tests; sheets/ the adapter tests;
+                      application/ and mcp/ the search tests; live/ the live
+                      Sheets check, run only by npm run test:live)
+docs/demo/            Synthetic demo spreadsheet seed and search demo guide
 biome.json            Biome formatting and lint configuration
 wrangler.jsonc        Wrangler configuration (local development; no bindings)
 .dev.vars.example     Placeholder local configuration; copy to .dev.vars
 ```
 
-Transport (`http/`, `mcp/handler.ts`) is kept apart from MCP server definition (`mcp/server.ts`). Configuration (`config/`), Google authentication (`google/`) and the Sheets adapter (`sheets/`) are independent of both, and nothing in the request path uses them yet. The adapter depends on the application's port (`application/`), never the other way round. Application services will live in `application/` as later issues add them.
+Transport (`http/`, `mcp/handler.ts`) is kept apart from MCP server definition (`mcp/server.ts`). Configuration (`config/`), Google authentication (`google/`) and the Sheets adapter (`sheets/`) are independent of both. `mcp/handler.ts` is the one place that joins configuration to the adapter for a request. The adapter depends on the application's port (`application/`), never the other way round. Application services such as the search use case live in `application/`, and MCP tool modules only adapt them.
 
 ### Deployment
 
@@ -278,9 +302,9 @@ Milestone 1 is in progress. The TypeScript Worker foundation ([#16](https://gith
 
 Milestone 2 has started. The contact repository port and the Google Sheets adapter ([#24](https://github.com/ashishpadave/google-sheets-mcp/issues/24)) are implemented and tested against a mocked Sheets API, and not yet used by any tool.
 
-Milestone 3 has started. The write journal model and its status-transition rules ([#26](https://github.com/ashishpadave/google-sheets-mcp/issues/26)) are defined and unit-tested. Nothing persists or uses them yet.
+Milestone 3 has started. The write journal model and its status-transition rules ([#26](https://github.com/ashishpadave/google-sheets-mcp/issues/26)) are defined and unit-tested. Nothing persists or uses them yet. Read-only `search_contacts` ([#30](https://github.com/ashishpadave/google-sheets-mcp/issues/30)) is implemented and covered by automated tests. Its live Google Sheets check and client demonstration are reproducible with the [search demo](docs/demo/search-contacts-demo.md). Their recorded evidence is in the issue's pull request.
 
-Next: the rest of the write coordinator (storage, queue, write execution and reconciliation), the CRM tools and endpoint authentication, each in its own issue, built on this foundation.
+Next: the rest of the write coordinator (storage, queue, write execution and reconciliation), the write tools and endpoint authentication, each in its own issue, built on this foundation.
 
 ## Licence
 
