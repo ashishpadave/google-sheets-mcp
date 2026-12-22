@@ -7,5 +7,5 @@
 import { handleRequest } from "./http/router";
 
 export default {
-  fetch: (request) => handleRequest(request),
+  fetch: (request, env) => handleRequest(request, env),
 } satisfies ExportedHandler<Env>;

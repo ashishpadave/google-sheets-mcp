@@ -5,14 +5,42 @@ import { createTokenEndpointMock } from "./test/integration/token-endpoint.node.
 // Tests run inside the Workers runtime (workerd via Miniflare), configured
 // from wrangler.jsonc, so they exercise the same runtime as `wrangler dev`.
 // No Cloudflare account, credentials or network access is required.
+//
+// Wrangler always loads a local `.dev.vars` next to wrangler.jsonc, so these
+// projects override every configuration binding and answer every outbound
+// `fetch` themselves. The ordinary suite therefore never sees local
+// credentials and never reaches the network, even when `.dev.vars` holds
+// real ones. Live checks use vitest.live.config.ts instead.
 const tokenEndpoint = createTokenEndpointMock();
+
+/** Blank configuration: `getConfig` reports every value as missing. */
+const NO_CONFIGURATION = {
+  GOOGLE_SERVICE_ACCOUNT_JSON: "",
+  GOOGLE_SPREADSHEET_ID: "",
+  GOOGLE_SHEET_NAME: "",
+  MCP_BEARER_TOKEN: "",
+};
+
+/** Refuses any outbound request a unit test makes by mistake. */
+function refuseNetwork(request: Request): Response {
+  return new Response(
+    `Network access is not allowed in unit tests: ${new URL(request.url).origin}`,
+    { status: 599 },
+  );
+}
 
 export default defineConfig({
   test: {
     projects: [
       {
         plugins: [
-          cloudflareTest({ wrangler: { configPath: "./wrangler.jsonc" } }),
+          cloudflareTest({
+            wrangler: { configPath: "./wrangler.jsonc" },
+            miniflare: {
+              bindings: NO_CONFIGURATION,
+              outboundService: refuseNetwork,
+            },
+          }),
         ],
         test: {
           name: "worker",
