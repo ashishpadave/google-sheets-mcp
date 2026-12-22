@@ -6,7 +6,8 @@
  * other Sheets or Drive operation is reachable through it.
  *
  * Time limits and retries (operational limits, section 4):
- * - Every request has an explicit time limit, 10 seconds by default.
+ * - Every request has an explicit time limit, 10 seconds by default, which
+ *   includes obtaining its access token.
  * - A read (metadata or values) is retried at most twice after the first
  *   attempt, and only for a network failure, a timeout, HTTP 429, 500, 502,
  *   503 or 504. Retries stay within one budget for the whole read, by
@@ -55,9 +56,9 @@ export interface SheetsApiClientOptions {
   readonly now?: () => number;
   /** Waits between read retries. Defaults to `setTimeout`. */
   readonly sleep?: (ms: number) => Promise<void>;
-  /** Time limit for one request. */
+  /** Time limit for one request, including obtaining its access token. */
   readonly timeoutMs?: number;
-  /** Time limit for a read including its retries. */
+  /** Time limit for a read including its retries and access tokens. */
   readonly readBudgetMs?: number;
 }
 
@@ -152,14 +153,14 @@ export class SheetsApiClient {
   async #read(url: string): Promise<unknown> {
     const deadlineMs = this.#now() + this.#readBudgetMs;
     for (let retries = 0; ; retries++) {
-      const remainingMs = deadlineMs - this.#now();
-      if (remainingMs <= 0) {
+      const nowMs = this.#now();
+      if (deadlineMs - nowMs <= 0) {
         throw new ContactRepositoryError("REQUEST_TIMEOUT");
       }
       const attempt = await this.#attempt(
         url,
         { method: "GET" },
-        Math.min(this.#timeoutMs, remainingMs),
+        Math.min(nowMs + this.#timeoutMs, deadlineMs),
         "read",
       );
       if (attempt.ok) {
@@ -185,7 +186,7 @@ export class SheetsApiClient {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),
       },
-      this.#timeoutMs,
+      this.#now() + this.#timeoutMs,
       "write",
     );
     if (!attempt.ok) {
@@ -193,19 +194,30 @@ export class SheetsApiClient {
     }
   }
 
+  /**
+   * One request. `deadlineMs` is absolute and covers obtaining the access
+   * token as well as the request, so a slow token refresh cannot extend it.
+   */
   async #attempt(
     url: string,
     init: RequestInit,
-    timeoutMs: number,
+    deadlineMs: number,
     kind: "read" | "write",
   ): Promise<Attempt> {
     const isRead = kind === "read";
 
+    // Until the request is sent, a write is definitely not applied, and a
+    // read whose deadline has passed has no time left to retry.
     let token: string;
     try {
-      token = await this.#tokenProvider.getAccessToken();
+      token = await withTimeout(
+        this.#tokenProvider.getAccessToken(),
+        deadlineMs - this.#now(),
+      );
     } catch (error) {
-      // Nothing was sent, so a write was definitely not applied.
+      if (error === DEADLINE_PASSED) {
+        return failure("REQUEST_TIMEOUT", { retryable: false });
+      }
       return {
         ok: false,
         retryable: false,
@@ -215,6 +227,11 @@ export class SheetsApiClient {
           cause: error,
         }),
       };
+    }
+
+    const remainingMs = deadlineMs - this.#now();
+    if (remainingMs <= 0) {
+      return failure("REQUEST_TIMEOUT", { retryable: false });
     }
 
     let response: Response;
@@ -227,7 +244,7 @@ export class SheetsApiClient {
           authorization: `Bearer ${token}`,
         },
         redirect: "manual",
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(remainingMs),
       });
     } catch (error) {
       // The request may have reached Google before the failure.
@@ -311,6 +328,24 @@ function reasonForStatus(status: number): ContactRepositoryErrorReason {
   }
   // 5xx, a redirect (not followed) or any other unexpected status.
   return "SERVER_ERROR";
+}
+
+const DEADLINE_PASSED = Symbol("deadline passed");
+
+/**
+ * Settles like `promise`, or rejects with `DEADLINE_PASSED` after `ms`. An
+ * abandoned `promise` keeps running; its eventual failure is ignored here.
+ */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  promise.catch(() => undefined);
+  if (ms <= 0) {
+    return Promise.reject(DEADLINE_PASSED);
+  }
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(DEADLINE_PASSED), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 async function discardBody(response: Response): Promise<void> {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ContactRepositoryError } from "../../src/application/contacts/contact-repository";
+import type { AccessTokenProvider } from "../../src/google/access-token-provider";
 import { GoogleAuthError } from "../../src/google/errors";
 import {
   GOOGLE_API_TIMEOUT_MS,
@@ -42,10 +43,11 @@ function client(
     timeoutMs?: number;
     readBudgetMs?: number;
     nowMs?: () => number;
+    tokenProvider?: AccessTokenProvider;
   } = {},
 ) {
   const sleep = vi.fn(async (_ms: number) => undefined);
-  const tokenProvider = testTokenProvider();
+  const tokenProvider = options.tokenProvider ?? testTokenProvider();
   const api = new SheetsApiClient({
     spreadsheetId: TEST_SPREADSHEET_ID,
     tokenProvider,
@@ -380,6 +382,82 @@ describe("read retries", () => {
     expect(error.reason).toBe("REQUEST_TIMEOUT");
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(requests.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("access-token time", () => {
+  /** A token provider that answers after `ms`, or never. */
+  function slowTokenProvider(ms: number | "never"): AccessTokenProvider {
+    return {
+      getAccessToken: () =>
+        new Promise((resolve) => {
+          if (ms !== "never") {
+            setTimeout(() => resolve(TEST_ACCESS_TOKEN), ms);
+          }
+        }),
+    };
+  }
+
+  it("counts a slow token refresh against the read budget", async () => {
+    const { fetch, requests } = mockFetch(pendingUntilAborted);
+    const { api } = client(fetch, {
+      readBudgetMs: 300,
+      tokenProvider: slowTokenProvider(200),
+    });
+    const started = Date.now();
+    const error = await failure(api.getSheets());
+    const elapsedMs = Date.now() - started;
+
+    expect(error.reason).toBe("REQUEST_TIMEOUT");
+    expect(requests).toHaveLength(1);
+    // The whole read, token included, ends at the 300 ms budget. Giving the
+    // fetch the budget left before the token arrived would take about 500 ms.
+    expect(elapsedMs).toBeGreaterThanOrEqual(250);
+    expect(elapsedMs).toBeLessThan(450);
+  });
+
+  it("times out a read whose token outlasts the budget, sending nothing", async () => {
+    const { fetch, requests } = mockFetch(() => jsonResponse(200, {}));
+    const { api } = client(fetch, {
+      readBudgetMs: 100,
+      tokenProvider: slowTokenProvider("never"),
+    });
+    const started = Date.now();
+    const error = await failure(api.getSheets());
+
+    expect(error.reason).toBe("REQUEST_TIMEOUT");
+    expect(error.code).toBe("UPSTREAM_TIMEOUT");
+    expect(requests).toHaveLength(0);
+    expect(Date.now() - started).toBeLessThan(400);
+  });
+
+  it("counts token time against a write's timeout, and reports it as not applied", async () => {
+    const { fetch, requests } = mockFetch(() => jsonResponse(200, {}));
+    const { api } = client(fetch, {
+      timeoutMs: 100,
+      tokenProvider: slowTokenProvider("never"),
+    });
+    const error = await failure(api.appendRow("'S'!A:H", ROW));
+
+    expect(error.reason).toBe("REQUEST_TIMEOUT");
+    expect(error.outcomeUnknown).toBe(false);
+    expect(requests).toHaveLength(0);
+  });
+
+  it("gives a write's request only the time the token left", async () => {
+    const { fetch, requests } = mockFetch(pendingUntilAborted);
+    const { api } = client(fetch, {
+      timeoutMs: 300,
+      tokenProvider: slowTokenProvider(200),
+    });
+    const started = Date.now();
+    const error = await failure(api.updateRow("'S'!A2:H2", ROW));
+    const elapsedMs = Date.now() - started;
+
+    expect(error.reason).toBe("REQUEST_TIMEOUT");
+    expect(error.outcomeUnknown).toBe(true);
+    expect(requests).toHaveLength(1);
+    expect(elapsedMs).toBeLessThan(450);
   });
 });
 
