@@ -1,0 +1,8 @@
+{
+  // Tests run inside workerd through @cloudflare/vitest-plugin.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["../worker-configuration.d.ts", "@cloudflare/vitest-plugin/types"]
+  },
+  "include": ["./**/*.ts", "../src/**/*.ts"]
+}
