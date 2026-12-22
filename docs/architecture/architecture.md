@@ -344,7 +344,7 @@ No unit test should require Google credentials or a live LLM API.
 - One bearer token does not provide individual user identity or multi-tenant authorization.
 - Search reads a bounded worksheet range and is intended for a small contact register, not a large CRM dataset.
 - Audit history, soft delete, multi-user OAuth, multi-tenant configuration, bulk operations and a UI are out of scope.
-- The credential format and the journal retention period must be fixed during implementation. (SDK, Wrangler and compatibility-date versions were fixed in issue #16; see section 4.) The restricted local administrative mechanism for resolving unresolved writes will be designed during Milestone 2; the recovery procedure itself is defined in ADR-004.
+- The credential format and the journal retention period must be fixed during implementation. (SDK, Wrangler and compatibility-date versions were fixed in issue #16; see section 4. The owner approved the journal retention policy on PR #38 for issue #34: automatic `SUCCEEDED` and `FAILED` entries are pruned once 30 days have passed since they last changed, inside the write critical section and only when the write may proceed; `PENDING`, `UNRESOLVED` and operator-resolved entries are never pruned.) The restricted local administrative mechanism for resolving unresolved writes will be designed during Milestone 2; the recovery procedure itself is defined in ADR-004.
 - Behaviour across many isolates, eviction and deployments can only be verified in a deployed environment.
 
 ## 14. Architecture baseline approval

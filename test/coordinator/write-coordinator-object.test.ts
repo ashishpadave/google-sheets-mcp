@@ -114,7 +114,7 @@ describe("WriteCoordinator Durable Object", () => {
 });
 
 describe("journal in Durable Object storage", () => {
-  it("round-trips entries durably", async () => {
+  it("round-trips and deletes entries durably", async () => {
     const stub = freshStub();
     const write = addWrite(1);
     const entry = {
@@ -138,6 +138,39 @@ describe("journal in Durable Object storage", () => {
       expect(await state.storage.get(journalKey(entry.operation_id))).toEqual(
         entry,
       );
+      await store.delete([entry.operation_id]);
+      expect(await store.list()).toEqual([]);
+    });
+  });
+
+  it("deletes a full batch of 128 entries in one call", async () => {
+    const stub = freshStub();
+    const write = addWrite(1);
+    const payload_hash = await hashAddPayload(write.contact);
+    const ids = Array.from(
+      { length: 128 },
+      (_, n) => `70000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`,
+    );
+
+    await runInDurableObject(stub, async (_instance, state) => {
+      const store = new DurableObjectJournalStore(state.storage);
+      for (const operation_id of ids) {
+        await store.put({
+          operation_id,
+          operation_type: "add",
+          status: "SUCCEEDED",
+          contact_id: write.contact.contact_id,
+          idempotency_key: write.idempotency_key,
+          payload_hash,
+          created_at: "2026-10-01T00:00:00.000Z",
+          updated_at: "2026-10-01T00:00:00.000Z",
+          attempt_count: 1,
+          observations: [],
+          resolution: null,
+        });
+      }
+      await store.delete(ids);
+      expect(await store.list()).toEqual([]);
     });
   });
 

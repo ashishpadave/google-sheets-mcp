@@ -51,4 +51,16 @@ export class DurableObjectJournalStore implements JournalStore {
     await this.#storage.put(journalKey(parsed.operation_id), parsed);
     await this.#storage.sync();
   }
+
+  /**
+   * One `delete`, then `sync()`. Callers pass at most 128 keys, the limit
+   * Cloudflare documents for one call (`JOURNAL_PRUNE_BATCH_LIMIT`).
+   */
+  async delete(operationIds: readonly string[]): Promise<void> {
+    if (operationIds.length === 0) {
+      return;
+    }
+    await this.#storage.delete(operationIds.map(journalKey));
+    await this.#storage.sync();
+  }
 }

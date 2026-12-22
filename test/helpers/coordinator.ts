@@ -31,6 +31,16 @@ export class MemoryJournalStore implements JournalStore {
     return [...this.entries.values()].map((entry) => structuredClone(entry));
   }
 
+  /** Every `delete` call, in order. */
+  readonly deletes: string[][] = [];
+
+  async delete(operationIds: readonly string[]): Promise<void> {
+    this.deletes.push([...operationIds]);
+    for (const id of operationIds) {
+      this.entries.delete(id);
+    }
+  }
+
   async put(entry: JournalEntry): Promise<void> {
     if (this.failNextPut) {
       this.failNextPut = false;
@@ -145,6 +155,7 @@ export function interruptingJournalStore(
 ): JournalStore {
   return {
     list: () => inner.list(),
+    delete: (ids) => inner.delete(ids),
     put: async (entry) => {
       await inner.put(entry);
       if (interruptAfter(entry)) {
@@ -177,13 +188,20 @@ export function sequentialIds(prefix = "00000000"): () => string {
 export function newCoordinator(
   journal: JournalStore,
   repository: ContactRepository,
-  options: { now?: () => Date; newOperationId?: () => string } = {},
+  options: {
+    now?: () => Date;
+    newOperationId?: () => string;
+    retentionMs?: number;
+  } = {},
 ): ContactWriteCoordinator {
   return new ContactWriteCoordinator({
     journal,
     repository,
     now: options.now ?? steppingClock(),
     newOperationId: options.newOperationId ?? sequentialIds(),
+    ...(options.retentionMs === undefined
+      ? {}
+      : { retentionMs: options.retentionMs }),
   });
 }
 

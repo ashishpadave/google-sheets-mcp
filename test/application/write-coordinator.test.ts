@@ -1,4 +1,9 @@
 import { describe, expect, it } from "vitest";
+import {
+  JOURNAL_PRUNE_BATCH_LIMIT,
+  JOURNAL_RETENTION_MS,
+  selectPrunableEntries,
+} from "../../src/application/writes/journal-retention";
 import { SerialQueue } from "../../src/application/writes/serial-queue";
 import type { AddContactWrite } from "../../src/application/writes/write-coordinator";
 import { deriveContactId } from "../../src/domain/contacts";
@@ -608,46 +613,187 @@ describe("ContactWriteCoordinator: interrupted operations and restart", () => {
   });
 });
 
-describe("ContactWriteCoordinator: retention", () => {
-  it("never prunes journal entries of any status, however old", async () => {
-    // No retention policy is approved yet (issue #34): every entry is kept.
+describe("ContactWriteCoordinator: retention (owner-approved policy)", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const NOW = "2026-12-23T10:00:00.000Z";
+  const OLD = "2026-11-01T00:00:00.000Z";
+  const RECENT = "2026-12-22T00:00:00.000Z";
+  const resolution = {
+    operator_id: "operator@example.com",
+    resolved_at: OLD,
+    previous_status: "UNRESOLVED",
+    new_status: "SUCCEEDED",
+    decision: "applied",
+    reason: "Row present with matching values.",
+    responsibility_accepted: true,
+  } as const;
+
+  function entry(
+    n: number,
+    overrides: Partial<JournalEntry>,
+  ): Promise<JournalEntry> {
+    return storedEntry(addWrite(9), {
+      operation_id: `30000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`,
+      created_at: OLD,
+      updated_at: OLD,
+      ...overrides,
+    });
+  }
+
+  it("selects only automatic SUCCEEDED and FAILED entries 30 days old or more", async () => {
+    const nowMs = Date.parse(NOW);
+    const exactly30 = new Date(nowMs - 30 * DAY).toISOString();
+    const justUnder30 = new Date(nowMs - 30 * DAY + 1).toISOString();
+    const entries = await Promise.all([
+      entry(1, { status: "SUCCEEDED" }),
+      entry(2, { status: "FAILED" }),
+      entry(3, {
+        status: "SUCCEEDED",
+        created_at: exactly30,
+        updated_at: exactly30,
+      }),
+      entry(4, {
+        status: "SUCCEEDED",
+        created_at: justUnder30,
+        updated_at: justUnder30,
+      }),
+      entry(5, { status: "SUCCEEDED", created_at: RECENT, updated_at: RECENT }),
+      entry(6, { status: "UNRESOLVED" }),
+      entry(7, { status: "PENDING" }),
+      entry(8, { status: "SUCCEEDED", resolution }),
+      entry(9, {
+        status: "FAILED",
+        resolution: { ...resolution, new_status: "FAILED" },
+      }),
+    ]);
+
+    expect(selectPrunableEntries(entries, nowMs)).toEqual([
+      "30000000-0000-4000-8000-000000000001",
+      "30000000-0000-4000-8000-000000000002",
+      "30000000-0000-4000-8000-000000000003",
+    ]);
+    expect(JOURNAL_RETENTION_MS).toBe(30 * DAY);
+  });
+
+  it("selects at most the batch limit, oldest first", async () => {
+    const entries = await Promise.all(
+      [3, 1, 2].map((n) =>
+        entry(n, {
+          status: "SUCCEEDED",
+          created_at: `2026-10-0${n}T00:00:00.000Z`,
+          updated_at: `2026-10-0${n}T00:00:00.000Z`,
+        }),
+      ),
+    );
+
+    expect(
+      selectPrunableEntries(entries, Date.parse(NOW), JOURNAL_RETENTION_MS, 2),
+    ).toEqual([
+      "30000000-0000-4000-8000-000000000001",
+      "30000000-0000-4000-8000-000000000002",
+    ]);
+    expect(JOURNAL_PRUNE_BATCH_LIMIT).toBe(128);
+  });
+
+  it("prunes eligible entries in one delete during a write, keeping all others", async () => {
     const journal = new MemoryJournalStore();
     const repository = new ScriptedRepository();
-    const old = "2020-01-01T00:00:00.000Z";
-    const write = addWrite(9);
-    const resolution = {
-      operator_id: "operator@example.com",
-      resolved_at: old,
-      previous_status: "UNRESOLVED",
-      new_status: "SUCCEEDED",
-      decision: "applied",
-      reason: "Row present with matching values.",
-      responsibility_accepted: true,
-    } as const;
-    for (const [n, status, extra] of [
-      [1, "SUCCEEDED", {}],
-      [2, "FAILED", {}],
-      [3, "SUCCEEDED", { resolution }],
-    ] as const) {
-      await journal.put(
-        await storedEntry(write, {
-          operation_id: `30000000-0000-4000-8000-00000000000${n}`,
-          status,
-          created_at: old,
-          updated_at: old,
-          ...extra,
-        }),
-      );
+    const kept = await Promise.all([
+      entry(5, { status: "SUCCEEDED", created_at: RECENT, updated_at: RECENT }),
+      entry(8, { status: "SUCCEEDED", resolution }),
+    ]);
+    for (const e of [
+      await entry(1, { status: "SUCCEEDED" }),
+      await entry(2, { status: "FAILED" }),
+      ...kept,
+    ]) {
+      await journal.put(e);
     }
-    const before = await journal.list();
+    const order: string[] = [];
+    const originalDelete = journal.delete.bind(journal);
+    journal.delete = async (ids) => {
+      order.push("prune");
+      await originalDelete(ids);
+    };
+    repository.beforeAppend = () => {
+      order.push("dispatch");
+    };
 
-    const result = await newCoordinator(journal, repository).add(addWrite(1));
+    const result = await newCoordinator(journal, repository, {
+      now: steppingClock(NOW),
+    }).add(addWrite(1));
 
     expect(result.ok).toBe(true);
-    expect(journal.entries.size).toBe(4);
-    for (const entry of before) {
-      expect(journal.entries.get(entry.operation_id)).toEqual(entry);
+    expect(order).toEqual(["prune", "dispatch"]);
+    expect(journal.deletes).toEqual([
+      [
+        "30000000-0000-4000-8000-000000000001",
+        "30000000-0000-4000-8000-000000000002",
+      ],
+    ]);
+    for (const e of kept) {
+      expect(journal.entries.get(e.operation_id)).toEqual(e);
     }
+    expect(journal.entries.has("00000000-0000-4000-8000-000000000001")).toBe(
+      true,
+    );
+  });
+
+  it("prunes nothing when an UNRESOLVED entry blocks the write", async () => {
+    const journal = new MemoryJournalStore();
+    const repository = new ScriptedRepository();
+    await journal.put(await entry(1, { status: "SUCCEEDED" }));
+    await journal.put(await entry(6, { status: "UNRESOLVED" }));
+
+    const result = await newCoordinator(journal, repository, {
+      now: steppingClock(NOW),
+    }).add(addWrite(1));
+
+    expect(result).toEqual({ ok: false, code: "WRITE_UNRESOLVED" });
+    expect(journal.deletes).toEqual([]);
+    expect(journal.entries.size).toBe(2);
+  });
+
+  it("prunes nothing when a PENDING entry cannot be reconciled", async () => {
+    const journal = new MemoryJournalStore();
+    const repository = new ScriptedRepository();
+    repository.failReads = true;
+    await journal.put(await entry(1, { status: "SUCCEEDED" }));
+    await journal.put(
+      await entry(7, {
+        status: "PENDING",
+        created_at: RECENT,
+        updated_at: RECENT,
+      }),
+    );
+
+    const result = await newCoordinator(journal, repository, {
+      now: steppingClock(NOW),
+    }).add(addWrite(1));
+
+    expect(result).toEqual({ ok: false, code: "WRITE_UNRESOLVED" });
+    expect(journal.deletes).toEqual([]);
+    expect(journal.entries.size).toBe(2);
+  });
+
+  it("never prunes an old entry it has just reconciled", async () => {
+    const journal = new MemoryJournalStore();
+    const repository = new ScriptedRepository();
+    const interrupted = addWrite(1);
+    await journal.put(
+      await storedEntry(interrupted, { created_at: OLD, updated_at: OLD }),
+    );
+    repository.contacts.push(structuredClone(interrupted.contact));
+
+    const result = await newCoordinator(journal, repository, {
+      now: steppingClock(NOW),
+    }).add(addWrite(2));
+
+    expect(result.ok).toBe(true);
+    expect(journal.deletes).toEqual([]);
+    expect(
+      journal.entries.get("20000000-0000-4000-8000-000000000001")?.status,
+    ).toBe("SUCCEEDED");
   });
 });
 

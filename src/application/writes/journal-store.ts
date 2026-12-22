@@ -23,8 +23,12 @@ export interface JournalStore {
    * Sheets request it guards as soon as this resolves.
    */
   put(entry: JournalEntry): Promise<void>;
-  // No delete: nothing removes journal entries until a retention policy is
-  // approved (issue #34). PENDING and UNRESOLVED entries are never removed.
+  /**
+   * Removes the entries with these operation IDs, at most
+   * `JOURNAL_PRUNE_BATCH_LIMIT` per call. Resolves once durable. Used only
+   * by retention pruning, which never selects `PENDING` or `UNRESOLVED`.
+   */
+  delete(operationIds: readonly string[]): Promise<void>;
 }
 
 /**
