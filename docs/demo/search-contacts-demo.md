@@ -1,12 +1,13 @@
 # Demo: read-only contact search
 
-How to reproduce the `search_contacts` evidence for [issue #30](https://github.com/ashishpadave/google-sheets-mcp/issues/30). There are three separate kinds of evidence:
+How to reproduce the `search_contacts` evidence for [issue #30](https://github.com/ashishpadave/google-sheets-mcp/issues/30), and the Claude Desktop host walkthrough from [issue #32](https://github.com/ashishpadave/google-sheets-mcp/issues/32). There are four separate kinds of evidence:
 
 | Evidence | Command | Needs credentials or network |
 |---|---|---|
 | Automated tests | `npm test` (also part of `npm run check`) | No. Configuration bindings are blanked and outbound `fetch` is refused, even if `.dev.vars` exists |
 | Live Google Sheets check | `npm run test:live` | Yes: `.dev.vars` and the dedicated synthetic spreadsheet |
 | MCP client demonstration | `npm run dev` + MCP Inspector CLI | Yes, for search results; discovery works without |
+| MCP host demonstration | `npm run dev` + Claude Desktop through `mcp-remote` | Yes, as for the MCP client demonstration. The first run also downloads `mcp-remote` from npm |
 
 Use synthetic data only. Never point this at a spreadsheet holding real people's details.
 
@@ -92,3 +93,113 @@ A successful search returns the result twice: as `structuredContent`, and as the
 ```
 
 A failure is a tool error (`isError: true`) whose text is `{"error":{"code":"…","message":"…"}}`. The code comes from the architecture's error model (for example `CONFIGURATION_ERROR`, `SHEET_NOT_FOUND`, `SHEET_SCHEMA_MISMATCH`, `UPSTREAM_TIMEOUT`), and the message is fixed text. Invalid arguments are rejected by the MCP SDK before the tool runs, with a message that names the failed rule, never the submitted value. The Worker logs one line per tool failure, `{"event":"tool_error","tool":"search_contacts","code":"…","reason":"…"}`, with no contact data, credentials or configured values.
+
+## 5. Claude Desktop host demonstration (Windows)
+
+This section uses Claude Desktop as a real MCP host: Claude decides when to call `search_contacts` while it answers a natural-language request. It was recorded on Windows 11 with the MSIX installation of Claude Desktop.
+
+### How Claude Desktop reaches the Worker
+
+Servers in `claude_desktop_config.json` are local programs that Claude Desktop starts and talks to over stdio. This Worker serves Streamable HTTP instead. [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) bridges the two:
+
+```text
+Claude Desktop ──stdio──▶ mcp-remote (local Node process) ──Streamable HTTP──▶ http://127.0.0.1:8787/mcp (wrangler dev)
+```
+
+Claude Desktop starts `mcp-remote` through `npx`. The bridge forwards each MCP message to the URL in its arguments and passes the responses back. Both processes run on your machine, and the Worker stays bound to localhost.
+
+### Prerequisites
+
+- Sections 1 and 2 are done: the synthetic spreadsheet exists and `.dev.vars` is filled in. If `npm run test:live` passes, the Worker can read the spreadsheet.
+- Claude Desktop is installed and signed in.
+- Node.js and npm are installed, so that an `npx.cmd` exists. The bridge runs under the Node installation that this `npx.cmd` belongs to. It does not need to be the project's Node 24, but must be a version `mcp-remote` supports.
+
+### Step 1: Start the Worker on localhost only
+
+**Endpoint authentication is not implemented.** Anyone who can reach the port can search the spreadsheet. Bind the Worker to `127.0.0.1`, and do not expose it publicly through a tunnel, port forwarding, `--ip 0.0.0.0` or a deployment.
+
+```sh
+npm run dev -- --ip 127.0.0.1 --port 8787
+```
+
+Leave it running. `curl http://127.0.0.1:8787/health` should return `{"status":"ok"}`.
+
+### Step 2: Find the active configuration file
+
+The location of `claude_desktop_config.json` depends on how Claude Desktop was installed. Identify the file that the app actually reads before you edit anything. Do not assume a path.
+
+- Where Claude Desktop offers it, **Settings → Developer → Edit Config** opens the active file.
+- On the recorded MSIX installation, the active file was `%LOCALAPPDATA%\Claude-Data\claude_<id>\claude_desktop_config.json`, where `<id>` is specific to the installation. A file at `%APPDATA%\Claude\claude_desktop_config.json` may also exist on such a machine, and is then not necessarily the one in use.
+- The active file is the one Claude Desktop rewrites itself: alongside `mcpServers` it holds the app's own preferences.
+
+That file also holds app preferences and account identifiers. Back it up, change only the `mcpServers` key, and do not paste or commit the whole file.
+
+### Step 3: Add the bridge to `mcpServers`
+
+Find the full path of `npx.cmd` in PowerShell:
+
+```powershell
+where.exe npx.cmd
+```
+
+Add a server entry with that path to the active file. Keep every other key in the file as it is:
+
+```json
+{
+  "mcpServers": {
+    "google-sheets-crm": {
+      "command": "C:\\Program Files\\nodejs\\npx.cmd",
+      "args": ["-y", "mcp-remote@0.19.0", "http://127.0.0.1:8787/mcp"]
+    }
+  }
+}
+```
+
+- Replace the `command` value with your own `where.exe` result, doubling each backslash for JSON. With nvm for Windows, for example, it is the `npx.cmd` in the nvm symlink folder rather than under `Program Files`.
+- Use the explicit `npx.cmd` path rather than a bare `"npx"`. Claude Desktop does not necessarily see the same `PATH` as your terminal, and a bare command may not start.
+- `google-sheets-crm` is only the name Claude Desktop shows for the server.
+- `mcp-remote` 0.19.0 was the version used for the recorded evidence. Pinning it keeps the bridge from changing between runs.
+- The URL uses `127.0.0.1`, matching the address the Worker is bound to.
+
+### Step 4: Restart Claude Desktop and check the tool
+
+Quit Claude Desktop completely, for example from its system-tray icon, because closing the window can leave it running. Then start it again.
+
+In a new conversation, open the connectors or tools menu. `google-sheets-crm` should be listed and enabled, with the `search_contacts` tool. The Worker's terminal logs `POST /mcp` requests as Claude Desktop connects and lists the tools.
+
+### Step 5: Ask a natural-language question
+
+Example prompt:
+
+> Search the CRM for contacts associated with Harbour Light. Show their names, email addresses, phone numbers and companies.
+
+Expected behaviour with the synthetic seed:
+
+- Claude calls `search_contacts`, sometimes several times, and answers with two contacts at **Harbourlight Studio**: Mara Lindqvist (`mara.lindqvist@example.com`, `+44 20 7946 0101`) and Ines Varga (`ines.varga@example.net`, no phone on record).
+- Claude Desktop may ask for permission before it uses the tool the first time.
+- Each tool call in the conversation can be expanded to show its arguments and the JSON the server returned. That JSON, not Claude's summary of it, is the server's output.
+
+![Claude Desktop answering the Harbour Light prompt with two Harbourlight Studio contacts, after one tool call and three follow-up calls](screenshots/claude-desktop-search-contacts.png)
+
+In the recorded run, the seed spells the company as one word, `Harbourlight`, so the query `Harbour Light` with a space matched nothing. Claude then called the tool three more times, reporting that it had tried `Harbour`, `Harbor` and `Light`, and combined the results. Other runs and models may choose different terms or a different number of calls.
+
+### What the server does and what Claude does
+
+| | MCP server (`search_contacts`) | Claude Desktop (MCP host and model) |
+|---|---|---|
+| Input | One `query` string and an optional `limit` | A natural-language request |
+| Matching | Deterministic, case-insensitive substring matching of the whole query against name, email, phone and company. Notes are not searched | None of its own. It chooses which queries to send |
+| Spelling variants, word splitting, synonyms | None. `Harbour Light` does not match `Harbourlight` | May retry with alternative terms, as in the recorded run |
+| Result | Matching contacts in worksheet order, up to `limit` (default 20, at most 100), as JSON | Model-written text summarising one or more tool results |
+| Repeatability | The same query and worksheet always return the same result | May vary between runs |
+
+The server does not implement fuzzy or semantic search. When Claude finds a contact that the user's exact wording would not, that comes from host-side reasoning and repeated substring searches, not from the MCP server.
+
+### Troubleshooting
+
+- **`google-sheets-crm` is not listed.** The wrong configuration file was edited, the JSON is invalid (a trailing comma or single backslashes in the path), or Claude Desktop was not fully restarted. Check which file is active (Step 2).
+- **The server fails to start.** The `command` path is wrong, or `npx` could not download `mcp-remote`. Run the same command in PowerShell, with the path and arguments from your configuration, to see the error directly. Stop it with Ctrl+C afterwards.
+- **Connection refused.** The Worker is not running, or it is bound to a different address or port from the URL in `args`. Check `http://127.0.0.1:8787/health`.
+- **The tool returns an error.** The error codes are the ones described under [Expected results](#expected-results). Fix `.dev.vars` or the spreadsheet sharing, then confirm with `npm run test:live`.
+- **Reading logs.** Claude Desktop keeps a log for each MCP server, which you can usually reach from **Settings → Developer**. The Worker's own log lines contain no contact data or credentials, but Claude Desktop's logs can include local paths and full tool results. Read them locally. Do not paste them, `.dev.vars` or the configuration file into issues, PRs or chats. An error code and a short description are enough.
+- Do not fix connection problems by exposing the Worker beyond localhost.
