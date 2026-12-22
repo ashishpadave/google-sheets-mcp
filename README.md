@@ -2,7 +2,7 @@
 
 A model-independent Model Context Protocol (MCP) server that exposes a small, controlled set of contact-management operations backed by a designated Google Sheet.
 
-**Project status:** MVP 0.1 requirements approved; TypeScript/Cloudflare Workers architecture approved 2026-12-22. Implementation has started: the Worker foundation, a stateless MCP endpoint, configuration validation, Google service-account authentication, the contact domain model, the Google Sheets repository adapter and the write journal model are in place. Of the CRM tools, read-only `search_contacts` is implemented; `add_contact` and `enhance_contact` are planned and not yet implemented (see [Development](#development)).
+**Project status:** MVP 0.1 requirements approved; TypeScript/Cloudflare Workers architecture approved 2026-12-22. Implementation has started: the Worker foundation, a stateless MCP endpoint, configuration validation, Google service-account authentication, the contact domain model, the Google Sheets repository adapter, the write journal model and the write coordinator Durable Object are in place. Of the CRM tools, read-only `search_contacts` is implemented; `add_contact` and `enhance_contact` are planned and not yet implemented (see [Development](#development)).
 
 > Independent portfolio demonstration; not a client engagement.
 
@@ -155,13 +155,13 @@ Failures raise a `GoogleAuthError`, with a `code` from the architecture's error 
 
 ### Google Sheets contact repository
 
-Application code reaches contacts only through the `ContactRepository` port in [`src/application/contacts/`](src/application/contacts/contact-repository.ts): `findAll`, `findById`, `append` and `update`. The port carries no Google types, ranges or row numbers, and a Biome rule stops `src/application/` from importing Google, Sheets or transport code. [`src/sheets/`](src/sheets/) implements it against the Sheets API v4 with `fetch`; no Google client library is used. `search_contacts` reads through `findAll`. Nothing writes yet: the write tools and the write coordinator arrive in later issues.
+Application code reaches contacts only through the `ContactRepository` port in [`src/application/contacts/`](src/application/contacts/contact-repository.ts): `findAll`, `findById`, `append` and `update`. The port carries no Google types, ranges or row numbers, and a Biome rule stops `src/application/` from importing Google, Sheets or transport code. [`src/sheets/`](src/sheets/) implements it against the Sheets API v4 with `fetch`; no Google client library is used. `search_contacts` reads through `findAll`. Only the [write coordinator](#write-coordinator) calls `append`; no tool writes yet.
 
 **Worksheet contract.** The configured worksheet's row 1 must be exactly `contact_id`, `name`, `email`, `phone`, `company`, `notes`, `created_at`, `updated_at`, in columns A to H, with nothing after column H. Contacts start at row 2. The adapter checks that the worksheet exists (as a grid sheet, title matched exactly) and that the header is exact. A missing, extra, renamed, reordered or differently cased header fails with `SHEET_SCHEMA_MISMATCH` (`HEADER_MISMATCH`). The adapter never creates, repairs or reorders a worksheet. To set one up, type the eight headers into row 1 by hand.
 
 **Reading rows.** Cells are read raw (`valueRenderOption=FORMULA`): strings as stored, never formatted values or computed formula results. Omitted trailing cells become `""`, and rows that are entirely blank are skipped. Every other row must already be a canonical contact under the domain's `contactSchema`. Nothing is trimmed, lowercased or repaired, and a number or boolean cell is rejected. Each read checks every row, so one malformed row, a duplicated `contact_id` or more than 5,000 contacts fails the whole operation with a `SHEET_SCHEMA_MISMATCH` data-integrity error (`INVALID_CONTACT_ROW`, `DUPLICATE_CONTACT_ID`, `CAPACITY_EXCEEDED`). The error names the row and the failing fields, never the values. Columns A to H are read to the last row with data, so an over-capacity sheet is detected, not truncated. `record_version` is neither read nor written.
 
-**Writes.** `append` adds one row of the eight values after the table (`values.append`, `valueInputOption=RAW`, `insertDataOption=INSERT_ROWS`). `update` finds the single row holding the ID and overwrites that row's A:H (`values.update`, `RAW`). RAW input stores every value as a literal string, so text such as `=SUM(A1)` is never evaluated. Both validate the contact first. `update` also rejects a contact whose ID differs from the target (`VALIDATION_ERROR`), a missing contact (`CONTACT_NOT_FOUND`) and a duplicated ID. Rows are located by a fresh read just before the write. The adapter does not coordinate writers: under ADR-004 all writes will go through the write coordinator.
+**Writes.** `append` adds one row of the eight values after the table (`values.append`, `valueInputOption=RAW`, `insertDataOption=INSERT_ROWS`). `update` finds the single row holding the ID and overwrites that row's A:H (`values.update`, `RAW`). RAW input stores every value as a literal string, so text such as `=SUM(A1)` is never evaluated. Both validate the contact first. `update` also rejects a contact whose ID differs from the target (`VALIDATION_ERROR`), a missing contact (`CONTACT_NOT_FOUND`) and a duplicated ID. Rows are located by a fresh read just before the write. The adapter does not coordinate writers: under ADR-004 all writes go through the write coordinator.
 
 **Time limits, retries and errors.** Every request has the approved 10-second timeout. The time limit covers obtaining the access token as well as the request itself, so a slow token refresh cannot extend it.
 
@@ -199,7 +199,7 @@ The tool receives the repository from `getIsolateContactRepository(getConfig(env
 
 **Representation.** The schemas validate stored records and do not normalize.
 
-- Hashes and fingerprints are SHA-256 as 64 lowercase hex digits, the `record_version` representation. How the payload hash is computed is defined with the write coordinator.
+- Hashes and fingerprints are SHA-256 as 64 lowercase hex digits, the `record_version` representation. For an add, the payload hash is computed by `hashAddPayload` ([below](#write-coordinator)).
 - Timestamps are ISO 8601 UTC ending in `Z`, as for contacts. `updated_at`, observation times and the resolution time must not be before `created_at`, compared as instants.
 - `attempt_count` is a non-negative integer.
 - Text is trimmed, non-blank, free of control characters (line breaks are allowed in a resolution's `reason`) and bounded: operator ID and decision 200 characters, reason 2,000, observation summary 500 (`JOURNAL_TEXT_LIMITS`). These bounds are implementation choices, not approved input limits.
@@ -218,7 +218,48 @@ The tool receives the repository from `getIsolateContactRepository(getConfig(env
 
 Every other transition is refused. `SUCCEEDED` and `FAILED` are final (`FINAL_STATUS`), and no status moves to itself. A missing, incomplete or mismatched resolution is refused (`RESOLUTION_REQUIRED`, `RESOLUTION_INVALID`, `RESOLUTION_STATUS_MISMATCH`), and so is a resolution supplied for a coordinator transition (`RESOLUTION_NOT_PERMITTED`). An observation passed as a resolution is invalid. So an `UNRESOLVED` entry can never move automatically.
 
-Retention and pruning, storage keys, the "never sent" record and the evidence rules for reconciliation are not part of this model. ADR-004 assigns them to the write coordinator's implementation.
+Retention and pruning, storage keys, the "never sent" record and the evidence rules for reconciliation are not part of this model. They belong to the [write coordinator](#write-coordinator).
+
+### Write coordinator
+
+Every application write goes through one Durable Object ([ADR-004](docs/architecture/decisions/ADR-004-durable-object-write-coordinator.md)). Its logic is the Cloudflare-free `ContactWriteCoordinator` in [`src/application/writes/`](src/application/writes/), which uses the `ContactRepository` port and a `JournalStore` port. [`src/coordinator/`](src/coordinator/) adapts it to Cloudflare: the `WriteCoordinator` Durable Object class, the journal in the object's durable storage, and the object's identity. No route, MCP tool or administrative method reaches it yet; `add_contact` will be its first caller.
+
+**Binding and identity.** `wrangler.jsonc` binds the class `WriteCoordinator` as `WRITE_COORDINATOR`, created by migration `v1` with SQLite-backed storage. `getWriteCoordinator` addresses the object named `JSON.stringify([spreadsheetId, sheetName])`, from validated configuration only: no version, deployment ID or timestamp. The class name, binding, namespace and naming scheme hold the journal, so changing any of them is a planned migration, not a routine edit. Changing the configured spreadsheet or worksheet addresses a different coordinator; an operator must first confirm the current one holds no `PENDING` or `UNRESOLVED` entry.
+
+**Serialized execution.** An explicit FIFO queue (`SerialQueue`) runs one write's whole critical section at a time, including while its Sheets request is in flight. Runtime input gates are not relied on. A failing write releases the queue.
+
+**One write, in order.** Inside the critical section the coordinator:
+
+1. reads the whole journal from storage (nothing is cached in memory, so a reactivated object sees what an earlier one stored);
+2. rejects the write with `WRITE_UNRESOLVED` if any entry is `UNRESOLVED`;
+3. reconciles every `PENDING` entry, oldest first, and rejects the write with `WRITE_UNRESOLVED` unless each becomes `SUCCEEDED` or `FAILED`;
+4. prunes eligible entries (see retention below);
+5. stores a `PENDING` entry with `attempt_count` 0 and waits until it is durable (`put` then `sync()`);
+6. at the dispatch boundary, durably stores `attempt_count` 1, then calls `append` exactly once;
+7. records `SUCCEEDED` for success, `FAILED` for a definite rejection (a repository error with `outcomeUnknown: false`), and for anything else (timeout, lost connection, 5xx, an unexpected error) reconciles immediately.
+
+Every stored entry is validated with the M3.1 journal schema, and every status change with `validateStatusTransition`. Contact creation rules (idempotent replay, duplicate email detection) are not implemented yet: they arrive with `add_contact`, inside the same critical section.
+
+**Reconciliation** only reads the sheet; an ambiguous write is never sent again.
+
+| Entry | Evidence | Status |
+|---|---|---|
+| `attempt_count` 0 | Durable record that the request was never sent (no read needed) | `FAILED` |
+| Add | Row with the expected `contact_id` whose `hashAddPayload` equals the journaled `payload_hash` | `SUCCEEDED` |
+| Add | Row absent, or present with a different payload | `UNRESOLVED` |
+| Enhance | Target's `record_version` equals `expected_record_version` | `SUCCEEDED` |
+| Enhance | Anything else, including a missing target | `UNRESOLVED` |
+| Any | The reconciliation read itself fails | stays `PENDING`; the write is rejected with `WRITE_UNRESOLVED` and reconciliation runs again before the next write (owner decision on PR #38) |
+
+Absence is never evidence of failure. A failed read is not the same as insufficient evidence: it gathers no evidence at all, so the entry stays `PENDING` (which blocks writes just as `UNRESOLVED` does) rather than becoming `UNRESOLVED`, which only an operator can clear. A read that succeeds but cannot establish success always gives `UNRESOLVED`. Each reconciliation read is recorded as an observation (whether the contact was found, its `record_version`, a fixed summary). `attempt_count` 1 means the request may have been sent: the repository can still refuse before sending (for example on a header check), but an interrupted coordinator cannot tell, so such an entry can only become `SUCCEEDED` or `UNRESOLVED`.
+
+**Payload hash.** For an add, `hashAddPayload` is SHA-256 (64 lowercase hex digits) of `JSON.stringify` of the eight worksheet columns of the contact being appended, in column order. It is unkeyed, as ADR-004 specifies, so it is not a secrecy mechanism: someone holding the journal could confirm an exact guess of every field value. The journal holds identifiers, hashes, timestamps and fixed text only.
+
+**Blocking.** While any entry is `UNRESOLVED`, every write is rejected with `WRITE_UNRESOLVED`, whatever contact it targets. Automatic processing never changes, expires, prunes or clears an `UNRESOLVED` entry, and the block survives eviction and restart because the journal is in durable storage. An entry the store cannot read is reported and never skipped or deleted, so writes stay blocked (`INTERNAL_ERROR`). There is no way to resolve an entry yet: the restricted administrative mechanism is Milestone 2 work. Reads, including `search_contacts`, do not touch the coordinator.
+
+**Retention** (owner-approved on PR #38). Only automatic `SUCCEEDED` and `FAILED` entries (no operator resolution) are pruned, once their `updated_at` is at least 30 days old (`JOURNAL_RETENTION_MS`). `PENDING`, `UNRESOLVED` and operator-resolved entries are never pruned, whatever their age. Pruning runs inside the write critical section, only after the `UNRESOLVED` check and `PENDING` reconciliation have let the write proceed, and before the new `PENDING` entry is stored. A blocked write prunes nothing, and there is no alarm or background job. Each write makes one `storage.delete` of at most 128 eligible keys, oldest first (`JOURNAL_PRUNE_BATCH_LIMIT`, the limit Cloudflare documents for one call), followed by `sync()`. An unreadable entry still blocks writes and is never deleted. Add idempotency does not depend on the journal.
+
+**Not yet verified.** Cloudflare's guarantees for Durable Object storage across eviction and redeployment can only be confirmed in a deployed test (ADR-004). Local tests cover eviction and abort in `workerd`.
 
 ### Test and check
 
@@ -238,6 +279,7 @@ npm run test:live   # live Google Sheets read check; needs .dev.vars (not part o
 - A second Vitest project, `auth-integration`, sends concurrent requests to a test-only Worker entry ([`test/integration/token-worker.ts`](test/integration/token-worker.ts)) in the same workerd isolate. Its global `fetch` reaches a Node.js mock of Google's token endpoint (Miniflare's outbound service), which verifies the assertion. The test checks that concurrent requests share one exchange, that a failure is not cached, and that later requests reuse the token. `wrangler.jsonc` still points at `src/index.ts`.
 - Contact domain tests ([`test/domain/`](test/domain/)) cover each schema, field boundary, business invariant and normalization rule. Expected contact IDs and record versions are fixed values computed independently with Node.js `crypto`, so a change to the namespace or the serialization fails the tests.
 - Write journal tests ([`test/domain/journal.*.test.ts`](test/domain/)) cover valid and invalid add and enhancement entries, hash, timestamp and attempt-count validation, observations, every resolution-record field, and every pair of statuses (permitted and prohibited, with and without a resolution).
+- Write coordinator tests ([`test/application/write-coordinator.test.ts`](test/application/write-coordinator.test.ts), [`test/coordinator/`](test/coordinator/)) use an in-memory journal and a scripted repository ([`test/helpers/coordinator.ts`](test/helpers/coordinator.ts)). They cover the queue, durable `PENDING` before dispatch, the attempt count, definite and ambiguous outcomes, reconciliation of interrupted entries to each status, absence giving `UNRESOLVED`, a failed reconciliation read staying `PENDING`, delayed writes, blocking across restarts, the retention policy (eligibility, the 30-day boundary, the batch limit, no pruning while blocked), and journal content. Failure-injection tests ([`test/helpers/interruption.ts`](test/helpers/interruption.ts)) stop a running coordinator after `PENDING` is durable, at the dispatch boundary, and after dispatch with and without the append landing. They then check that a reactivated coordinator recovers before any new write, never resends the append, and stays blocked across a further reactivation when evidence is insufficient. They run on the in-memory journal and, with the object aborted, on real Durable Object storage. The Durable Object tests also cover identity, round-trips, an unreadable entry, serialization, and the journal and block surviving `evictDurableObject`.
 - Sheets repository tests ([`test/sheets/`](test/sheets/)) run the adapter against an in-memory fake of the four Sheets API calls ([`test/helpers/sheets.ts`](test/helpers/sheets.ts)) and against scripted `fetch` responses. They cover the header contract, row mapping, blank and malformed rows, duplicate IDs, the 5,000-contact boundary, request URLs, A1 ranges, authorization headers, RAW payloads, timeouts, read retries and `Retry-After`, and that writes are sent once. They also check that a failed contract check or malformed data sends no write, and that no token or contact value reaches an error.
 - [Biome](https://biomejs.dev/) formats and lints TypeScript and JSON ([`biome.json`](biome.json)). It uses Biome's recommended rules, with one exception: `useLiteralKeys` is off, because it conflicts with TypeScript's `noPropertyAccessFromIndexSignature`. An override restricts imports in `src/domain/` to `zod`, `uuid`, the module's own folder and the contact domain's index (`../contacts`, which the journal reuses for IDs, timestamps and text checks), and another keeps `src/application/` from importing `google/`, `sheets/`, `mcp/` or `http/` code. Markdown, the generated types file and `spikes/` are excluded.
 - **Worker code cannot use Node.js-only APIs.** `tsconfig.json` checks `src/` against the generated `workerd` runtime types only, so `node:*` modules, `process` and `Buffer` fail to compile. The `nodejs_compat` flag is not enabled. Note that recent `workerd` releases expose some `node:*` modules even without it, so the type check is the guard. Tests and `vitest.config.ts` have their own configs ([`test/tsconfig.json`](test/tsconfig.json), [`tsconfig.node.json`](tsconfig.node.json)).
@@ -259,21 +301,25 @@ src/
                       token exchange, per-isolate access-token provider, errors
   domain/contacts/    Contact model, Zod schemas, normalization, contact IDs and
                       record-version fingerprint; no infrastructure dependencies
-  domain/journal/     Write journal entry model, schemas and status-transition
-                      rules (ADR-004); no storage or execution
+  domain/journal/     Write journal entry model, schemas, status-transition
+                      rules and add payload hash (ADR-004); no storage or execution
   application/contacts/
                       ContactRepository port and ContactRepositoryError;
                       search-contacts.ts, the search use case
+  application/writes/ Write coordinator logic: queue, journal port,
+                      retention, reconciliation; no Cloudflare types
+  coordinator/        WriteCoordinator Durable Object, its journal storage and
+                      deterministic identity
   sheets/             Google Sheets adapter: worksheet contract and row mapping,
                       Sheets API client (timeouts, read retries), repository
 test/                 Vitest tests, run in workerd (helpers/ holds test fixtures;
                       integration/ holds the cross-request auth test; domain/
                       holds the contact domain tests; sheets/ the adapter tests;
-                      application/ and mcp/ the search tests; live/ the live
+                      application/ and mcp/ the search and coordinator tests; coordinator/ the Durable Object tests; live/ the live
                       Sheets check, run only by npm run test:live)
 docs/demo/            Synthetic demo spreadsheet seed and search demo guide
 biome.json            Biome formatting and lint configuration
-wrangler.jsonc        Wrangler configuration (local development; no bindings)
+wrangler.jsonc        Wrangler configuration (local development; write coordinator binding)
 .dev.vars.example     Placeholder local configuration; copy to .dev.vars
 ```
 
@@ -301,11 +347,11 @@ The MVP requirements, tool contracts and Google Sheets consistency rules remain 
 
 Milestone 1 is in progress. The TypeScript Worker foundation ([#16](https://github.com/ashishpadave/google-sheets-mcp/issues/16)) provides the project tooling, local `wrangler dev` execution, tests in the Workers runtime and a stateless MCP endpoint. Configuration validation and Google service-account authentication ([#20](https://github.com/ashishpadave/google-sheets-mcp/issues/20)) and the contact domain model, validation and canonicalization ([#22](https://github.com/ashishpadave/google-sheets-mcp/issues/22)) are implemented and unit-tested. `search_contacts` uses them.
 
-Milestone 2 has started. The contact repository port and the Google Sheets adapter ([#24](https://github.com/ashishpadave/google-sheets-mcp/issues/24)) are implemented and tested against a mocked Sheets API. `search_contacts` reads through them; nothing writes through them yet.
+Milestone 2 has started. The contact repository port and the Google Sheets adapter ([#24](https://github.com/ashishpadave/google-sheets-mcp/issues/24)) are implemented and tested against a mocked Sheets API. `search_contacts` reads through them; only the write coordinator writes through them.
 
-Milestone 3 has started. The write journal model and its status-transition rules ([#26](https://github.com/ashishpadave/google-sheets-mcp/issues/26)) are defined and unit-tested. Nothing persists or uses them yet. Read-only `search_contacts` ([#30](https://github.com/ashishpadave/google-sheets-mcp/issues/30)) is implemented and covered by automated tests. Its live Google Sheets check and client demonstration are reproducible with the [search demo](docs/demo/search-contacts-demo.md). Their recorded evidence is in the issue's pull request.
+Milestone 3 has started. The write journal model and its status-transition rules ([#26](https://github.com/ashishpadave/google-sheets-mcp/issues/26)) are defined and unit-tested. The write coordinator Durable Object ([#34](https://github.com/ashishpadave/google-sheets-mcp/issues/34)) persists and uses them: serialized writes, the journal in durable storage, reconciliation and the unresolved-write block. No tool calls it yet. Read-only `search_contacts` ([#30](https://github.com/ashishpadave/google-sheets-mcp/issues/30)) is implemented and covered by automated tests. Its live Google Sheets check and client demonstration are reproducible with the [search demo](docs/demo/search-contacts-demo.md). Their recorded evidence is in the issue's pull request.
 
-Next: the rest of the write coordinator (storage, queue, write execution and reconciliation), the write tools and endpoint authentication, each in its own issue, built on this foundation.
+Next: the write tools on top of the coordinator, the deployed persistence test, the operator resolution mechanism and endpoint authentication, each in its own issue, built on this foundation.
 
 ## Licence
 

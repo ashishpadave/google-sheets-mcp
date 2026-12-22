@@ -17,5 +17,20 @@
   // preview_urls: false suppresses preview URLs. Neither setting prevents
   // `wrangler deploy` from uploading the Worker to Cloudflare.
   "workers_dev": false,
-  "preview_urls": false
+  "preview_urls": false,
+  // The single write coordinator (ADR-004). The binding name, class name,
+  // namespace and the object name derived in src/coordinator/identity.ts are
+  // a compatibility commitment: the write journal lives in that object, so
+  // changing any of them would orphan PENDING and UNRESOLVED entries and
+  // silently lift the write block. Change them only through a planned and
+  // verified migration (ADR-004, "Durable Object identity and persistence").
+  "durable_objects": {
+    "bindings": [
+      { "name": "WRITE_COORDINATOR", "class_name": "WriteCoordinator" }
+    ]
+  },
+  // The initial migration that creates the class, with SQLite-backed storage.
+  // Applied once; never edit or remove an applied migration. A later
+  // rename, delete or transfer of the class is a new, planned migration.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WriteCoordinator"] }]
 }
