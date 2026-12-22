@@ -4,5 +4,7 @@
   "compilerOptions": {
     "types": ["../worker-configuration.d.ts", "@cloudflare/vitest-plugin/types"]
   },
-  "include": ["./**/*.ts", "../src/**/*.ts"]
+  "include": ["./**/*.ts", "../src/**/*.ts"],
+  // *.node.ts files run in the Vitest host (Node.js); tsconfig.node.json checks them.
+  "exclude": ["./**/*.node.ts"]
 }
