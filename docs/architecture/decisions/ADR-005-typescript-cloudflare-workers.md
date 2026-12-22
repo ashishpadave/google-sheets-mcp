@@ -25,7 +25,14 @@ The spike (issues #13 and #14) found Python Workers viable but costly. It needed
 - **Development:** run locally with Wrangler on the Workers runtime (`workerd`). The initial phase is local only.
 - **Excluded:** Docker application deployment, PostgreSQL, Redis, Cloudflare Tunnel and Caddy. No other infrastructure is introduced.
 
-Exact SDK, Wrangler and compatibility-date versions are pinned during implementation.
+### Pinned versions
+
+Issue #16 fixed these exact versions (also recorded in [Architecture, section 4](../architecture.md#4-technology-stack)):
+
+- **Runtime**, deployed with the Worker: MCP TypeScript SDK `@modelcontextprotocol/server` 2.6.0; Workers compatibility date 2026-12-17.
+- **Development and testing**, never deployed: Node.js 24.24.0 (local toolchain only), TypeScript 7.1.2, Wrangler 4.176.2 with its bundled `workerd` 1.20261217.1, Vitest 5.1.2 and `@cloudflare/vitest-plugin` 1.13.2, which runs the tests inside `workerd`.
+
+The compatibility date is the newest one the pinned `workerd` release supports and changes together with a Wrangler upgrade.
 
 ## Consequences
 

@@ -95,13 +95,33 @@ flowchart TB
 | Input validation | Zod |
 | Google integration | Google Sheets REST API over `fetch`; service-account JWT signed with Web Crypto. The Node.js Google API client is not used |
 | Write coordination | One Cloudflare Durable Object with its own durable storage for the journal |
-| Tests | Vitest, with a Workers-runtime test integration selected during implementation |
+| Tests | Vitest, running tests inside `workerd` through `@cloudflare/vitest-plugin` |
 | HTTP/runtime tests | MCP Inspector or equivalent MCP client against `wrangler dev` |
 | Packaging and deployment | Wrangler configuration; no Docker image |
 | Logging | Structured JSON logs to the Workers console |
 | Dependency management | npm with committed lockfile |
 
-Pin exact SDK, Wrangler and compatibility-date versions during implementation. The project must not depend on Claude API, another LLM API, or a specific MCP client.
+**Pinned versions.** Issue #16 fixed the following exact versions. They are pinned in `package.json`, `package-lock.json`, `.nvmrc` and `wrangler.jsonc`, and change only deliberately.
+
+Runtime (deployed with the Worker):
+
+| Component | Version |
+|---|---|
+| MCP TypeScript SDK (`@modelcontextprotocol/server`) | 2.6.0 |
+| Workers compatibility date | 2026-12-17 |
+
+Development and testing (not deployed):
+
+| Component | Version |
+|---|---|
+| Node.js (local toolchain only; Worker code does not run on Node.js) | 24.24.0 |
+| TypeScript | 7.1.2 |
+| Wrangler | 4.176.2 |
+| `workerd` (bundled with Wrangler; local runtime) | 1.20261217.1 |
+| Vitest | 5.1.2 |
+| `@cloudflare/vitest-plugin` | 1.13.2 |
+
+The compatibility date is the newest one the pinned `workerd` release supports, so it moves together with a Wrangler upgrade. The project must not depend on Claude API, another LLM API, or a specific MCP client.
 
 **MCP protocol lifecycle.** Lifecycle and initialization behaviour follow the protocol versions supported by the pinned MCP TypeScript SDK version and the version negotiated with each client. The architecture does not assume that an initialization handshake is always required, or that it is never required. Tests exercise whatever lifecycle the negotiated protocol version defines.
 
@@ -324,7 +344,7 @@ No unit test should require Google credentials or a live LLM API.
 - One bearer token does not provide individual user identity or multi-tenant authorization.
 - Search reads a bounded worksheet range and is intended for a small contact register, not a large CRM dataset.
 - Audit history, soft delete, multi-user OAuth, multi-tenant configuration, bulk operations and a UI are out of scope.
-- Exact SDK, Wrangler and compatibility-date versions, the credential format, and the journal retention period must be fixed during implementation. The restricted local administrative mechanism for resolving unresolved writes will be designed during Milestone 2; the recovery procedure itself is defined in ADR-004.
+- The credential format and the journal retention period must be fixed during implementation. (SDK, Wrangler and compatibility-date versions were fixed in issue #16; see section 4.) The restricted local administrative mechanism for resolving unresolved writes will be designed during Milestone 2; the recovery procedure itself is defined in ADR-004.
 - Behaviour across many isolates, eviction and deployments can only be verified in a deployed environment.
 
 ## 14. Architecture baseline approval
