@@ -95,7 +95,7 @@ Completing one state does not imply the next.
 
 ## Notes and limitations
 
-- GitHub fills in the PR template for PRs created on github.com. `gh pr create` uses it only through the interactive editor; with `--body` or `--fill`, start from the template with `--body-file .github/PULL_REQUEST_TEMPLATE.md`.
+- GitHub fills in the PR template for PRs created on github.com. `gh pr create` offers it in its interactive editor (or with `--template`), but `--body` and `--fill` bypass it: start from a copy of the template and pass it with `--body-file`.
 - Issue forms are rendered on github.com. `gh issue create` cannot fill in an issue form; use the web interface, or `gh issue create --web`.
 - GitHub reads issue templates from the default branch only, so template changes take effect after they are merged.
 - Once an issue is created from a form, its body is ordinary Markdown and is edited as such.
