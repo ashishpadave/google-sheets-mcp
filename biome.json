@@ -57,6 +57,31 @@
           }
         }
       }
+    },
+    {
+      "includes": ["src/application/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/google/**",
+                      "**/sheets/**",
+                      "**/mcp/**",
+                      "**/http/**"
+                    ],
+                    "message": "The application layer must not depend on Google, Sheets or MCP/HTTP transport code. Depend on ports such as ContactRepository instead."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   ],
   "assist": {
