@@ -1,13 +1,15 @@
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
-// Live read-path check against a real Google spreadsheet. Run only with
-// `npm run test:live`; `npm test` and `npm run check` never include it.
+// Live checks against a real Google spreadsheet: the read path
+// (test/live/search.live.ts) and add_contact on an isolated, per-run
+// worksheet (test/live/add-contact.live.ts). Run only with
+// `npm run test:live`; `npm test` and `npm run check` never include them.
 //
-// It runs in workerd with the bindings Wrangler loads from the local,
-// git-ignored `.dev.vars`, and its outbound requests reach Google. Use a
+// They run in workerd with the bindings Wrangler loads from the local,
+// git-ignored `.dev.vars`, and their outbound requests reach Google. Use a
 // dedicated spreadsheet holding synthetic data only
-// (docs/demo/search-contacts-demo.md).
+// (docs/demo/search-contacts-demo.md, docs/demo/add-contact-demo.md).
 export default defineConfig({
   test: {
     projects: [
