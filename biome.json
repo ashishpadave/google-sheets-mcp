@@ -41,7 +41,14 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["**", "!zod", "!uuid", "!./**"],
+                    "group": [
+                      "**",
+                      "!zod",
+                      "!uuid",
+                      "!./**",
+                      "**/..",
+                      "**/../**"
+                    ],
                     "message": "The domain layer may import only zod, uuid and modules in its own folder. It must not depend on Google Sheets, MCP transport, Durable Objects or persistence."
                   }
                 ]
