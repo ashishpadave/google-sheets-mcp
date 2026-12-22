@@ -36,9 +36,14 @@ Details: [docs/development/github-workflow.md](https://github.com/ashishpadave/g
 
 ## Acceptance criteria
 
-<!-- Copy each acceptance criterion from the linked issue. Tick it only when verified, and point to the evidence. -->
+<!--
+- Copy EVERY acceptance criterion from the linked issue, keeping its original numbering and wording.
+- Give verification evidence for each criterion (command, test, result or link).
+- Tick a criterion only when it is verified.
+- Never omit a criterion. If one is not yet implemented or verified, keep it in the list, leave it unchecked and say why it is incomplete.
+-->
 
-- [ ] AC1: <!-- criterion --> | Evidence: <!-- command, test, or link -->
+- [ ] AC1: <!-- criterion, copied verbatim from the issue --> | Evidence: <!-- command, test, result or link; if incomplete, why -->
 
 ## Verification evidence
 
