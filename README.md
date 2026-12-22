@@ -2,7 +2,7 @@
 
 A model-independent Model Context Protocol (MCP) server that exposes a small, controlled set of contact-management operations backed by a designated Google Sheet.
 
-**Project status:** MVP 0.1 requirements approved; TypeScript/Cloudflare Workers architecture approved 2026-12-22. Implementation has started: the Worker foundation, a stateless MCP endpoint, configuration validation, Google service-account authentication, the contact domain model, the Google Sheets repository adapter and the write journal model are in place, with no CRM tools yet (see [Development](#development)).
+**Project status:** MVP 0.1 requirements approved; TypeScript/Cloudflare Workers architecture approved 2026-12-22. Implementation has started: the Worker foundation, a stateless MCP endpoint, configuration validation, Google service-account authentication, the contact domain model, the Google Sheets repository adapter and the write journal model are in place. Of the CRM tools, read-only `search_contacts` is implemented; `add_contact` and `enhance_contact` are planned and not yet implemented (see [Development](#development)).
 
 > Independent portfolio demonstration; not a client engagement.
 
@@ -12,9 +12,9 @@ Small teams often maintain contact records in Google Sheets. This project explor
 
 ## MVP capabilities
 
-- `search_contacts`: case-insensitive partial search across name, email, phone and company.
-- `add_contact`: validate and add a contact; detect matching email addresses and return candidates/comparison details rather than silently merging.
-- `enhance_contact`: update an explicitly selected existing contact only after user confirmation, filling blank fields by default and requiring explicit selection to replace populated values.
+- `search_contacts` (implemented): case-insensitive partial search across name, email, phone and company.
+- `add_contact` (planned): validate and add a contact; detect matching email addresses and return candidates/comparison details rather than silently merging.
+- `enhance_contact` (planned): update an explicitly selected existing contact only after user confirmation, filling blank fields by default and requiring explicit selection to replace populated values.
 - Restrict access to one configured spreadsheet and worksheet.
 - Require bearer-token authentication at the remote MCP endpoint.
 - Keep the MCP server independent of any particular AI model or vendor.
@@ -298,9 +298,9 @@ Not part of the current work. There is no deploy script, and `wrangler.jsonc` di
 
 The MVP requirements, tool contracts and Google Sheets consistency rules remain the functional baseline. Architecture documents and ADRs reflect the approved TypeScript/Cloudflare Workers direction.
 
-Milestone 1 is in progress. The TypeScript Worker foundation ([#16](https://github.com/ashishpadave/google-sheets-mcp/issues/16)) provides the project tooling, local `wrangler dev` execution, tests in the Workers runtime and a stateless MCP endpoint with no tools. Configuration validation and Google service-account authentication ([#20](https://github.com/ashishpadave/google-sheets-mcp/issues/20)) are implemented and unit-tested, and not yet used by any route. The contact domain model, validation and canonicalization ([#22](https://github.com/ashishpadave/google-sheets-mcp/issues/22)) are implemented and unit-tested, and not yet used by any tool.
+Milestone 1 is in progress. The TypeScript Worker foundation ([#16](https://github.com/ashishpadave/google-sheets-mcp/issues/16)) provides the project tooling, local `wrangler dev` execution, tests in the Workers runtime and a stateless MCP endpoint. Configuration validation and Google service-account authentication ([#20](https://github.com/ashishpadave/google-sheets-mcp/issues/20)) and the contact domain model, validation and canonicalization ([#22](https://github.com/ashishpadave/google-sheets-mcp/issues/22)) are implemented and unit-tested. `search_contacts` uses them.
 
-Milestone 2 has started. The contact repository port and the Google Sheets adapter ([#24](https://github.com/ashishpadave/google-sheets-mcp/issues/24)) are implemented and tested against a mocked Sheets API, and not yet used by any tool.
+Milestone 2 has started. The contact repository port and the Google Sheets adapter ([#24](https://github.com/ashishpadave/google-sheets-mcp/issues/24)) are implemented and tested against a mocked Sheets API. `search_contacts` reads through them; nothing writes through them yet.
 
 Milestone 3 has started. The write journal model and its status-transition rules ([#26](https://github.com/ashishpadave/google-sheets-mcp/issues/26)) are defined and unit-tested. Nothing persists or uses them yet. Read-only `search_contacts` ([#30](https://github.com/ashishpadave/google-sheets-mcp/issues/30)) is implemented and covered by automated tests. Its live Google Sheets check and client demonstration are reproducible with the [search demo](docs/demo/search-contacts-demo.md). Their recorded evidence is in the issue's pull request.
 
