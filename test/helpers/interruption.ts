@@ -16,11 +16,7 @@
  */
 import { expect } from "vitest";
 import type { JournalStore } from "../../src/application/writes/journal-store";
-import type {
-  AddContactWrite,
-  WriteResult,
-} from "../../src/application/writes/write-coordinator";
-import { deriveContactId } from "../../src/domain/contacts";
+import type { AddContactResult } from "../../src/application/writes/write-coordinator";
 import type { JournalEntry, JournalStatus } from "../../src/domain/journal";
 import {
   type AppendBehaviour,
@@ -29,8 +25,9 @@ import {
   newCoordinator,
   ScriptedRepository,
   sequentialIds,
+  type TestAdd,
+  testAdd,
 } from "./coordinator";
-import { testContact } from "./sheets";
 
 export interface InterruptionCase {
   readonly name: string;
@@ -100,16 +97,13 @@ export interface InterruptionHost {
   restart(): Promise<void>;
 }
 
-function addWrite(n: number): AddContactWrite {
+function addWrite(n: number): TestAdd {
   const key = `60000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
-  return {
-    idempotency_key: key,
-    contact: testContact(n, {
-      contact_id: deriveContactId(key),
-      name: `Interrupted Person ${n}`,
-      email: `interrupted${n}@example.com`,
-    }),
-  };
+  return testAdd(key, {
+    name: `Interrupted Person ${n}`,
+    email: `interrupted${n}@example.com`,
+    company: "Example Ltd",
+  });
 }
 
 export async function runInterruptionCase(
@@ -138,7 +132,7 @@ export async function runInterruptionCase(
           );
     void newCoordinator(journal, repository, {
       newOperationId: sequentialIds("a0000000"),
-    }).add(interrupted);
+    }).add(interrupted.input);
     await reached.promise;
   });
 
@@ -165,7 +159,7 @@ export async function runInterruptionCase(
     const left = await store.list();
     const result = await newCoordinator(store, repository, {
       newOperationId: sequentialIds("b0000000"),
-    }).add(next);
+    }).add(next.input);
     return { left, result, after: await store.list() };
   });
 
@@ -175,7 +169,7 @@ export async function runInterruptionCase(
   const phase3 = await host.withStore(async (store) => {
     const result = await newCoordinator(store, repository, {
       newOperationId: sequentialIds("c0000000"),
-    }).add(later);
+    }).add(later.input);
     return { result, after: await store.list() };
   });
 
@@ -198,7 +192,7 @@ export async function runInterruptionCase(
     ),
   ).toHaveLength(testCase.interruptedAppends);
 
-  const expected: (result: WriteResult) => void = testCase.writesProceed
+  const expected: (result: AddContactResult) => void = testCase.writesProceed
     ? (result) => expect(result.ok).toBe(true)
     : (result) =>
         expect(result).toEqual({ ok: false, code: "WRITE_UNRESOLVED" });

@@ -5,8 +5,6 @@ import {
   selectPrunableEntries,
 } from "../../src/application/writes/journal-retention";
 import { SerialQueue } from "../../src/application/writes/serial-queue";
-import type { AddContactWrite } from "../../src/application/writes/write-coordinator";
-import { deriveContactId } from "../../src/domain/contacts";
 import {
   hashAddPayload,
   type JournalEntry,
@@ -18,31 +16,34 @@ import {
   newCoordinator,
   ScriptedRepository,
   steppingClock,
+  type TestAdd,
+  testAdd,
 } from "../helpers/coordinator";
 import {
   INTERRUPTION_CASES,
   runInterruptionCase,
 } from "../helpers/interruption";
+import {
+  type AddContactInput,
+  generateRecordVersion,
+} from "../../src/domain/contacts";
 import { testContact } from "../helpers/sheets";
 
 /** A valid add for contact `n`, with a distinct idempotency key. */
-function addWrite(n: number): AddContactWrite {
+function addWrite(n: number): TestAdd {
   const key = `10000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
-  return {
-    idempotency_key: key,
-    contact: testContact(n, {
-      contact_id: deriveContactId(key),
-      name: `Synthetic Person ${n}`,
-      email: `synthetic${n}@example.com`,
-      phone: "+44 20 7946 0000",
-      notes: `Synthetic note ${n}`,
-    }),
-  };
+  return testAdd(key, {
+    name: `Synthetic Person ${n}`,
+    email: `synthetic${n}@example.com`,
+    phone: "+44 20 7946 0000",
+    company: "Example Ltd",
+    notes: `Synthetic note ${n}`,
+  });
 }
 
 /** A stored entry, as the coordinator would have left it. */
 async function storedEntry(
-  write: AddContactWrite,
+  write: TestAdd,
   overrides: Partial<JournalEntry> = {},
 ): Promise<JournalEntry> {
   return journalEntrySchema.parse({
@@ -50,7 +51,7 @@ async function storedEntry(
     operation_type: "add",
     status: "PENDING",
     contact_id: write.contact.contact_id,
-    idempotency_key: write.idempotency_key,
+    idempotency_key: write.input.idempotency_key,
     payload_hash: await hashAddPayload(write.contact),
     created_at: "2026-12-20T09:00:00.000Z",
     updated_at: "2026-12-20T09:00:00.000Z",
@@ -117,12 +118,18 @@ describe("ContactWriteCoordinator: definite outcomes", () => {
     };
     const write = addWrite(1);
 
-    const result = await newCoordinator(journal, repository).add(write);
+    const result = await newCoordinator(journal, repository).add(write.input);
 
+    // The stepping clock: the retention check reads 10:00:00, created_at 10:00:01.
+    const created = {
+      ...write.contact,
+      created_at: "2026-12-23T10:00:01.000Z",
+    };
     expect(result).toEqual({
       ok: true,
+      outcome: "CREATED",
       operation_id: "00000000-0000-4000-8000-000000000001",
-      contact_id: write.contact.contact_id,
+      contact: created,
     });
     // At the moment of dispatch the stored entry was PENDING, attempt 1.
     expect(atDispatch).toHaveLength(1);
@@ -141,13 +148,13 @@ describe("ContactWriteCoordinator: definite outcomes", () => {
       operation_type: "add",
       status: "SUCCEEDED",
       contact_id: write.contact.contact_id,
-      idempotency_key: write.idempotency_key,
-      payload_hash: await hashAddPayload(write.contact),
+      idempotency_key: write.input.idempotency_key,
+      payload_hash: await hashAddPayload(created),
       attempt_count: 1,
       resolution: null,
     });
     expect(repository.append).toHaveBeenCalledTimes(1);
-    expect(repository.contacts).toEqual([write.contact]);
+    expect(repository.contacts).toEqual([created]);
   });
 
   it("marks a definite rejection FAILED and returns its safe code", async () => {
@@ -155,7 +162,9 @@ describe("ContactWriteCoordinator: definite outcomes", () => {
     const repository = new ScriptedRepository();
     repository.appendBehaviours = ["reject"];
 
-    const result = await newCoordinator(journal, repository).add(addWrite(1));
+    const result = await newCoordinator(journal, repository).add(
+      addWrite(1).input,
+    );
 
     expect(result).toEqual({
       ok: false,
@@ -176,44 +185,315 @@ describe("ContactWriteCoordinator: definite outcomes", () => {
     repository.appendBehaviours = ["reject"];
     const coordinator = newCoordinator(journal, repository);
 
-    await coordinator.add(addWrite(1));
-    const second = await coordinator.add(addWrite(2));
+    await coordinator.add(addWrite(1).input);
+    const second = await coordinator.add(addWrite(2).input);
 
     expect(second.ok).toBe(true);
   });
 
   it.each([
     ["a non-object", "not a write"],
-    ["a missing contact", { idempotency_key: addWrite(1).idempotency_key }],
+    ["a missing idempotency key", { name: "Synthetic Person 1" }],
     [
-      "an uppercase idempotency key",
-      {
-        idempotency_key: "ABCDEF00-0000-4000-8000-000000000001",
-        contact: testContact(1, {
-          contact_id: deriveContactId("abcdef00-0000-4000-8000-000000000001"),
-        }),
-      },
+      "an idempotency key that is not a UUID",
+      { ...addWrite(1).input, idempotency_key: "not-a-uuid" },
     ],
+    ["no email and no phone", { ...addWrite(1).input, email: "", phone: "" }],
+    ["an invalid email", { ...addWrite(1).input, email: "not an email" }],
     [
-      "a contact ID not derived from the key",
-      { ...addWrite(1), contact: addWrite(2).contact },
+      "a server-managed field",
+      { ...addWrite(1).input, contact_id: addWrite(1).contact.contact_id },
     ],
-    [
-      "a non-canonical contact",
-      { ...addWrite(1), contact: { ...addWrite(1).contact, name: " padded " } },
-    ],
-    ["an unknown key", { ...addWrite(1), extra: "value" }],
-  ])("rejects %s before journaling anything", async (_label, request) => {
+    ["an unknown key", { ...addWrite(1).input, extra: "value" }],
+  ])(
+    "rejects %s before reading or journaling anything",
+    async (_label, request) => {
+      const journal = new MemoryJournalStore();
+      const repository = new ScriptedRepository();
+
+      const result = await newCoordinator(journal, repository).add(
+        request as AddContactInput,
+      );
+
+      expect(result).toEqual({ ok: false, code: "VALIDATION_ERROR" });
+      expect(journal.entries.size).toBe(0);
+      expect(repository.findAll).not.toHaveBeenCalled();
+      expect(repository.append).not.toHaveBeenCalled();
+    },
+  );
+
+  it("normalizes the request again with the add_contact schema", async () => {
     const journal = new MemoryJournalStore();
     const repository = new ScriptedRepository();
+    const write = addWrite(1);
+
+    const result = await newCoordinator(journal, repository).add({
+      ...write.input,
+      idempotency_key: write.input.idempotency_key.toUpperCase(),
+      name: `  ${write.input.name}  `,
+      email: ` ${write.input.email.toUpperCase()} `,
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      outcome: "CREATED",
+      contact: { ...write.contact, created_at: expect.any(String) },
+    });
+  });
+});
+
+describe("ContactWriteCoordinator: add_contact rules", () => {
+  it("returns the stored contact for a retry with the same key and payload, without appending", async () => {
+    const journal = new MemoryJournalStore();
+    const repository = new ScriptedRepository();
+    const coordinator = newCoordinator(journal, repository);
+    const write = addWrite(1);
+
+    const first = await coordinator.add(write.input);
+    const retry = await coordinator.add({
+      ...write.input,
+      idempotency_key: write.input.idempotency_key.toUpperCase(),
+      email: ` ${write.input.email.toUpperCase()} `,
+    });
+
+    expect(first).toMatchObject({ ok: true, outcome: "CREATED" });
+    expect(retry).toEqual({
+      ok: true,
+      outcome: "IDEMPOTENT_REPLAY",
+      contact: repository.contacts[0],
+    });
+    expect(repository.append).toHaveBeenCalledTimes(1);
+    expect(journal.entries.size).toBe(1);
+  });
+
+  it.each([
+    ["name", { name: "Someone Else" }],
+    ["email", { email: "someone.else@example.com" }],
+    ["phone", { phone: "+44 20 7946 9999" }],
+    ["company", { company: "Other Ltd" }],
+    ["notes", { notes: "" }],
+  ] as const)(
+    "returns IDEMPOTENCY_CONFLICT without writing when the key is reused with a different %s",
+    async (_field, change) => {
+      const journal = new MemoryJournalStore();
+      const repository = new ScriptedRepository();
+      const write = addWrite(1);
+      repository.contacts.push(structuredClone(write.contact));
+      const before = structuredClone(repository.contacts);
+
+      const result = await newCoordinator(journal, repository).add({
+        ...write.input,
+        ...change,
+      });
+
+      expect(result).toEqual({
+        ok: false,
+        code: "IDEMPOTENCY_CONFLICT",
+        contact_id: write.contact.contact_id,
+      });
+      expect(repository.append).not.toHaveBeenCalled();
+      expect(repository.update).not.toHaveBeenCalled();
+      expect(repository.contacts).toEqual(before);
+      expect(journal.entries.size).toBe(0);
+    },
+  );
+
+  it("returns every email match with field previews, and changes nothing", async () => {
+    const journal = new MemoryJournalStore();
+    const repository = new ScriptedRepository();
+    const first = testContact(1, {
+      email: "shared@example.com",
+      phone: "",
+      company: "Example Ltd",
+    });
+    const unrelated = testContact(2, { email: "shared+crm@example.com" });
+    const second = testContact(3, {
+      email: "shared@example.com",
+      notes: "Existing note",
+    });
+    repository.contacts.push(first, unrelated, second);
+    const before = structuredClone(repository.contacts);
+    const write = testAdd("10000000-0000-4000-8000-0000000000aa", {
+      name: "Shared Person",
+      email: "  Shared@EXAMPLE.com ",
+      phone: "+44 20 7946 0000",
+    });
+
+    const result = await newCoordinator(journal, repository).add(write.input);
+
+    expect(result).toMatchObject({ ok: false, code: "DUPLICATE_CONTACT" });
+    if (result.ok || result.code !== "DUPLICATE_CONTACT") {
+      throw new Error("expected DUPLICATE_CONTACT");
+    }
+    expect(result.candidates.map((c) => c.contact)).toEqual([first, second]);
+    expect(result.candidates[0]?.fields).toMatchObject({
+      name: { status: "different" },
+      email: { status: "equal", proposed: "shared@example.com" },
+      phone: { status: "missing", proposed: "+44 20 7946 0000" },
+      company: { status: "not_proposed" },
+      notes: { status: "not_proposed" },
+    });
+    expect(result.candidates[1]?.fields.notes).toEqual({
+      status: "not_proposed",
+      existing: "Existing note",
+      proposed: "",
+    });
+    expect(result.candidates[0]?.record_version).toBe(
+      await generateRecordVersion(first),
+    );
+    // No append, no update, no journal entry: nothing was written.
+    expect(repository.append).not.toHaveBeenCalled();
+    expect(repository.update).not.toHaveBeenCalled();
+    expect(repository.contacts).toEqual(before);
+    expect(journal.entries.size).toBe(0);
+  });
+
+  it.each([
+    ["a dot difference", "s.hared@example.com"],
+    ["plus-addressing", "shared+new@example.com"],
+  ])("does not treat %s as a duplicate email", async (_label, email) => {
+    const journal = new MemoryJournalStore();
+    const repository = new ScriptedRepository();
+    repository.contacts.push(testContact(1, { email: "shared@example.com" }));
+    const write = testAdd("10000000-0000-4000-8000-0000000000ab", {
+      name: "Another Person",
+      email,
+    });
+
+    const result = await newCoordinator(journal, repository).add(write.input);
+
+    expect(result).toMatchObject({ ok: true, outcome: "CREATED" });
+    expect(repository.append).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not detect phone-only duplicates", async () => {
+    const journal = new MemoryJournalStore();
+    const repository = new ScriptedRepository();
+    repository.contacts.push(
+      testContact(1, { email: "", phone: "+44 20 7946 0000" }),
+    );
+    const write = testAdd("10000000-0000-4000-8000-0000000000ac", {
+      name: "Phone Person",
+      phone: "+44 20 7946 0000",
+    });
+
+    const result = await newCoordinator(journal, repository).add(write.input);
+
+    expect(result).toMatchObject({ ok: true, outcome: "CREATED" });
+    expect(repository.append).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns the safe code and journals nothing when the check read fails", async () => {
+    const journal = new MemoryJournalStore();
+    const repository = new ScriptedRepository();
+    repository.failReads = true;
 
     const result = await newCoordinator(journal, repository).add(
-      request as AddContactWrite,
+      addWrite(1).input,
     );
 
-    expect(result).toEqual({ ok: false, code: "VALIDATION_ERROR" });
+    expect(result).toEqual({ ok: false, code: "UPSTREAM_UNAVAILABLE" });
     expect(journal.entries.size).toBe(0);
     expect(repository.append).not.toHaveBeenCalled();
+  });
+
+  it("checks after reconciling earlier entries and before journaling the add", async () => {
+    const journal = new MemoryJournalStore();
+    const repository = new ScriptedRepository();
+    const events: string[] = [];
+    const list = journal.list.bind(journal);
+    journal.list = async () => {
+      events.push("journal list");
+      return list();
+    };
+    const put = journal.put.bind(journal);
+    journal.put = async (entry) => {
+      events.push(`journal ${entry.status} ${entry.attempt_count}`);
+      return put(entry);
+    };
+    repository.findAll.mockImplementation(async () => {
+      events.push("check read");
+      return structuredClone(repository.contacts);
+    });
+    repository.beforeAppend = () => {
+      events.push("append");
+    };
+
+    await newCoordinator(journal, repository).add(addWrite(1).input);
+
+    expect(events).toEqual([
+      "journal list",
+      "check read",
+      "journal PENDING 0",
+      "journal PENDING 1",
+      "append",
+      "journal SUCCEEDED 1",
+    ]);
+  });
+
+  it("returns an idempotent replay once an interrupted add for the same key reconciles to SUCCEEDED", async () => {
+    const journal = new MemoryJournalStore();
+    const repository = new ScriptedRepository();
+    const interrupted = addWrite(1);
+    await journal.put(await storedEntry(interrupted));
+    repository.contacts.push(structuredClone(interrupted.contact));
+
+    const result = await newCoordinator(journal, repository).add(
+      interrupted.input,
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      outcome: "IDEMPOTENT_REPLAY",
+      contact: interrupted.contact,
+    });
+    expect(journal.only().status).toBe("SUCCEEDED");
+    expect(repository.append).not.toHaveBeenCalled();
+  });
+
+  it("rejects a retry of an unresolved add with WRITE_UNRESOLVED, never appending again", async () => {
+    const journal = new MemoryJournalStore();
+    const repository = new ScriptedRepository();
+    repository.appendBehaviours = ["ambiguous-not-applied"];
+    const coordinator = newCoordinator(journal, repository);
+    const write = addWrite(1);
+
+    await coordinator.add(write.input);
+    const retry = await coordinator.add(write.input);
+
+    expect(retry).toEqual({ ok: false, code: "WRITE_UNRESOLVED" });
+    expect(repository.append).toHaveBeenCalledTimes(1);
+  });
+
+  it("serializes concurrent adds: the second sees the first's row", async () => {
+    const journal = new MemoryJournalStore();
+    const repository = new ScriptedRepository();
+    repository.beforeAppend = async () => {
+      // Hold the "outbound fetch" open, as a real Sheets request would.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    };
+    const coordinator = newCoordinator(journal, repository);
+    const write = addWrite(1);
+    const sameEmail = testAdd("10000000-0000-4000-8000-0000000000ad", {
+      name: "Same Email",
+      email: write.input.email,
+    });
+
+    const [created, replay, duplicate] = await Promise.all([
+      coordinator.add(write.input),
+      coordinator.add(write.input),
+      coordinator.add(sameEmail.input),
+    ]);
+
+    expect(created).toMatchObject({ ok: true, outcome: "CREATED" });
+    expect(replay).toMatchObject({ ok: true, outcome: "IDEMPOTENT_REPLAY" });
+    expect(duplicate).toMatchObject({
+      ok: false,
+      code: "DUPLICATE_CONTACT",
+      candidates: [{ contact: { contact_id: write.contact.contact_id } }],
+    });
+    expect(repository.append).toHaveBeenCalledTimes(1);
+    expect(repository.contacts).toHaveLength(1);
   });
 });
 
@@ -235,7 +515,7 @@ describe("ContactWriteCoordinator: serialization", () => {
     const coordinator = newCoordinator(journal, repository);
 
     const results = await Promise.all(
-      [1, 2, 3, 4, 5].map((n) => coordinator.add(addWrite(n))),
+      [1, 2, 3, 4, 5].map((n) => coordinator.add(addWrite(n).input)),
     );
 
     expect(results.every((r) => r.ok)).toBe(true);
@@ -259,10 +539,10 @@ describe("ContactWriteCoordinator: serialization", () => {
     };
     const coordinator = newCoordinator(journal, repository);
 
-    const first = coordinator.add(addWrite(1));
+    const first = coordinator.add(addWrite(1).input);
     await firstDispatched.promise;
     const listsBefore = journal.puts.length;
-    const second = coordinator.add(addWrite(2));
+    const second = coordinator.add(addWrite(2).input);
     // Let the second call run as far as it can while the first is in flight.
     await new Promise((resolve) => setTimeout(resolve, 10));
 
@@ -281,8 +561,8 @@ describe("ContactWriteCoordinator: serialization", () => {
     journal.failNextPut = true;
 
     const [failed, next] = await Promise.all([
-      coordinator.add(addWrite(1)),
-      coordinator.add(addWrite(2)),
+      coordinator.add(addWrite(1).input),
+      coordinator.add(addWrite(2).input),
     ]);
 
     expect(failed).toEqual({ ok: false, code: "INTERNAL_ERROR" });
@@ -296,7 +576,9 @@ describe("ContactWriteCoordinator: serialization", () => {
     const repository = new ScriptedRepository();
     journal.failNextPut = true;
 
-    const result = await newCoordinator(journal, repository).add(addWrite(1));
+    const result = await newCoordinator(journal, repository).add(
+      addWrite(1).input,
+    );
 
     expect(result).toEqual({ ok: false, code: "INTERNAL_ERROR" });
     expect(repository.append).not.toHaveBeenCalled();
@@ -311,11 +593,12 @@ describe("ContactWriteCoordinator: ambiguous outcomes", () => {
     repository.appendBehaviours = ["ambiguous-applied"];
     const write = addWrite(1);
 
-    const result = await newCoordinator(journal, repository).add(write);
+    const result = await newCoordinator(journal, repository).add(write.input);
 
     expect(result).toMatchObject({
       ok: true,
-      contact_id: write.contact.contact_id,
+      outcome: "CREATED",
+      contact: { contact_id: write.contact.contact_id },
     });
     expect(repository.append).toHaveBeenCalledTimes(1);
     expect(repository.findById).toHaveBeenCalledWith(write.contact.contact_id);
@@ -330,7 +613,9 @@ describe("ContactWriteCoordinator: ambiguous outcomes", () => {
     const repository = new ScriptedRepository();
     repository.appendBehaviours = ["throw-unknown"];
 
-    const result = await newCoordinator(journal, repository).add(addWrite(1));
+    const result = await newCoordinator(journal, repository).add(
+      addWrite(1).input,
+    );
 
     expect(result.ok).toBe(true);
     expect(journal.only().status).toBe("SUCCEEDED");
@@ -342,7 +627,9 @@ describe("ContactWriteCoordinator: ambiguous outcomes", () => {
     const repository = new ScriptedRepository();
     repository.appendBehaviours = ["ambiguous-not-applied"];
 
-    const result = await newCoordinator(journal, repository).add(addWrite(1));
+    const result = await newCoordinator(journal, repository).add(
+      addWrite(1).input,
+    );
 
     expect(result).toEqual({
       ok: false,
@@ -368,12 +655,16 @@ describe("ContactWriteCoordinator: ambiguous outcomes", () => {
     const repository = new ScriptedRepository();
     const write = addWrite(1);
     repository.appendBehaviours = ["ambiguous-not-applied"];
-    repository.contacts.push({
-      ...write.contact,
-      notes: "Changed by someone else",
-    });
+    // While the append is in flight, a row with the expected ID but other
+    // values appears (for example an external edit).
+    repository.beforeAppend = () => {
+      repository.contacts.push({
+        ...write.contact,
+        notes: "Changed by someone else",
+      });
+    };
 
-    const result = await newCoordinator(journal, repository).add(write);
+    const result = await newCoordinator(journal, repository).add(write.input);
 
     expect(result).toMatchObject({ ok: false, code: "WRITE_UNRESOLVED" });
     expect(journal.only()).toMatchObject({
@@ -386,10 +677,13 @@ describe("ContactWriteCoordinator: ambiguous outcomes", () => {
     const journal = new MemoryJournalStore();
     const repository = new ScriptedRepository();
     repository.appendBehaviours = ["ambiguous-not-applied"];
-    repository.failReads = true;
+    // Reads fail from the moment the append is sent.
+    repository.beforeAppend = () => {
+      repository.failReads = true;
+    };
     const coordinator = newCoordinator(journal, repository);
 
-    const result = await coordinator.add(addWrite(1));
+    const result = await coordinator.add(addWrite(1).input);
 
     expect(result).toMatchObject({ ok: false, code: "WRITE_UNRESOLVED" });
     expect(journal.only()).toMatchObject({
@@ -399,7 +693,7 @@ describe("ContactWriteCoordinator: ambiguous outcomes", () => {
 
     // The next write reconciles first; still unreadable, so it is rejected
     // without journaling or dispatching anything.
-    const next = await coordinator.add(addWrite(2));
+    const next = await coordinator.add(addWrite(2).input);
     expect(next).toEqual({ ok: false, code: "WRITE_UNRESOLVED" });
     expect(journal.entries.size).toBe(1);
     expect(repository.append).toHaveBeenCalledTimes(1);
@@ -417,10 +711,12 @@ describe("ContactWriteCoordinator: ambiguous outcomes", () => {
       repository.appendBehaviours = [
         landed ? "ambiguous-applied" : "ambiguous-not-applied",
       ];
-      repository.failReads = true;
+      repository.beforeAppend = () => {
+        repository.failReads = true;
+      };
       const coordinator = newCoordinator(journal, repository);
 
-      await coordinator.add(write);
+      await coordinator.add(write.input);
       // A failed read gathered no evidence: still PENDING, no observation.
       expect(journal.only()).toMatchObject({
         status: "PENDING",
@@ -428,7 +724,7 @@ describe("ContactWriteCoordinator: ambiguous outcomes", () => {
       });
 
       repository.failReads = false;
-      const next = await coordinator.add(addWrite(2));
+      const next = await coordinator.add(addWrite(2).input);
 
       const entry = journal.entries.get("00000000-0000-4000-8000-000000000001");
       expect(entry?.status).toBe(status);
@@ -453,10 +749,10 @@ describe("ContactWriteCoordinator: ambiguous outcomes", () => {
     repository.appendBehaviours = ["ambiguous-not-applied"];
     const coordinator = newCoordinator(journal, repository);
 
-    await coordinator.add(write);
+    await coordinator.add(write.input);
     // The delayed write lands after reconciliation ran.
     repository.contacts.push(structuredClone(write.contact));
-    const next = await coordinator.add(addWrite(2));
+    const next = await coordinator.add(addWrite(2).input);
 
     expect(next).toEqual({ ok: false, code: "WRITE_UNRESOLVED" });
     expect(journal.only().status).toBe("UNRESOLVED");
@@ -481,7 +777,9 @@ describe("ContactWriteCoordinator: interrupted operations and restart", () => {
     };
 
     // A fresh coordinator: the object was evicted and reactivated.
-    const result = await newCoordinator(journal, repository).add(addWrite(2));
+    const result = await newCoordinator(journal, repository).add(
+      addWrite(2).input,
+    );
 
     expect(result.ok).toBe(true);
     expect(order).toEqual(["reconcile read", "new dispatch"]);
@@ -497,7 +795,9 @@ describe("ContactWriteCoordinator: interrupted operations and restart", () => {
     const repository = new ScriptedRepository();
     await journal.put(await storedEntry(addWrite(1), { attempt_count: 0 }));
 
-    const result = await newCoordinator(journal, repository).add(addWrite(2));
+    const result = await newCoordinator(journal, repository).add(
+      addWrite(2).input,
+    );
 
     expect(result.ok).toBe(true);
     expect(
@@ -515,7 +815,9 @@ describe("ContactWriteCoordinator: interrupted operations and restart", () => {
     const repository = new ScriptedRepository();
     await journal.put(await storedEntry(addWrite(1)));
 
-    const result = await newCoordinator(journal, repository).add(addWrite(2));
+    const result = await newCoordinator(journal, repository).add(
+      addWrite(2).input,
+    );
 
     expect(result).toEqual({ ok: false, code: "WRITE_UNRESOLVED" });
     expect(journal.only()).toMatchObject({ status: "UNRESOLVED" });
@@ -560,7 +862,9 @@ describe("ContactWriteCoordinator: interrupted operations and restart", () => {
       ),
     );
 
-    const result = await newCoordinator(journal, repository).add(addWrite(2));
+    const result = await newCoordinator(journal, repository).add(
+      addWrite(2).input,
+    );
 
     expect(result).toEqual({ ok: false, code: "WRITE_UNRESOLVED" });
     expect(
@@ -576,7 +880,7 @@ describe("ContactWriteCoordinator: interrupted operations and restart", () => {
     const repository = new ScriptedRepository();
     repository.appendBehaviours = ["ambiguous-not-applied"];
     const write = addWrite(1);
-    await newCoordinator(journal, repository).add(write);
+    await newCoordinator(journal, repository).add(write.input);
     const unresolved = journal.only();
     expect(unresolved.status).toBe("UNRESOLVED");
 
@@ -585,7 +889,7 @@ describe("ContactWriteCoordinator: interrupted operations and restart", () => {
     const farFuture = steppingClock("2027-12-23T10:00:00.000Z");
     for (const request of [write, addWrite(2), addWrite(3)]) {
       const restarted = newCoordinator(journal, repository, { now: farFuture });
-      await expect(restarted.add(request)).resolves.toEqual({
+      await expect(restarted.add(request.input)).resolves.toEqual({
         ok: false,
         code: "WRITE_UNRESOLVED",
       });
@@ -606,7 +910,9 @@ describe("ContactWriteCoordinator: interrupted operations and restart", () => {
       throw new JournalStoreError();
     };
 
-    const result = await newCoordinator(journal, repository).add(addWrite(1));
+    const result = await newCoordinator(journal, repository).add(
+      addWrite(1).input,
+    );
 
     expect(result).toEqual({ ok: false, code: "INTERNAL_ERROR" });
     expect(repository.append).not.toHaveBeenCalled();
@@ -721,7 +1027,7 @@ describe("ContactWriteCoordinator: retention (owner-approved policy)", () => {
 
     const result = await newCoordinator(journal, repository, {
       now: steppingClock(NOW),
-    }).add(addWrite(1));
+    }).add(addWrite(1).input);
 
     expect(result.ok).toBe(true);
     expect(order).toEqual(["prune", "dispatch"]);
@@ -747,7 +1053,7 @@ describe("ContactWriteCoordinator: retention (owner-approved policy)", () => {
 
     const result = await newCoordinator(journal, repository, {
       now: steppingClock(NOW),
-    }).add(addWrite(1));
+    }).add(addWrite(1).input);
 
     expect(result).toEqual({ ok: false, code: "WRITE_UNRESOLVED" });
     expect(journal.deletes).toEqual([]);
@@ -769,7 +1075,7 @@ describe("ContactWriteCoordinator: retention (owner-approved policy)", () => {
 
     const result = await newCoordinator(journal, repository, {
       now: steppingClock(NOW),
-    }).add(addWrite(1));
+    }).add(addWrite(1).input);
 
     expect(result).toEqual({ ok: false, code: "WRITE_UNRESOLVED" });
     expect(journal.deletes).toEqual([]);
@@ -787,7 +1093,7 @@ describe("ContactWriteCoordinator: retention (owner-approved policy)", () => {
 
     const result = await newCoordinator(journal, repository, {
       now: steppingClock(NOW),
-    }).add(addWrite(2));
+    }).add(addWrite(2).input);
 
     expect(result.ok).toBe(true);
     expect(journal.deletes).toEqual([]);
@@ -822,7 +1128,7 @@ describe("ContactWriteCoordinator: journal content", () => {
     const writes = [addWrite(1), addWrite(2)];
 
     for (const write of writes) {
-      await coordinator.add(write);
+      await coordinator.add(write.input);
     }
 
     const serialized = JSON.stringify(journal.puts);

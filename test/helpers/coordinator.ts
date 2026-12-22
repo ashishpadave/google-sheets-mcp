@@ -9,11 +9,13 @@ import {
   ContactRepositoryError,
 } from "../../src/application/contacts/contact-repository";
 import type { JournalStore } from "../../src/application/writes/journal-store";
-import {
-  type AddContactWrite,
-  ContactWriteCoordinator,
-} from "../../src/application/writes/write-coordinator";
-import type { Contact } from "../../src/domain/contacts";
+import { buildNewContact } from "../../src/application/contacts/add-contact";
+import { ContactWriteCoordinator } from "../../src/application/writes/write-coordinator";
+import type {
+  AddContactInput,
+  Contact,
+  ContactFields,
+} from "../../src/domain/contacts";
 import type { JournalEntry } from "../../src/domain/journal";
 
 /**
@@ -217,4 +219,30 @@ export function deferred(): {
   return { promise, resolve };
 }
 
-export type { AddContactWrite };
+/**
+ * One test add: the `add_contact` input, and the contact an append of it
+ * holds when created at `TEST_ADD_CREATED_AT` (for seeding the sheet and the
+ * journal). The coordinator sets its own `created_at` from its clock.
+ */
+export interface TestAdd {
+  readonly input: AddContactInput;
+  readonly contact: Contact;
+}
+
+export const TEST_ADD_CREATED_AT = "2026-12-01T10:00:00.000Z";
+
+/** A normalized add for `idempotencyKey` with these fields. */
+export function testAdd(
+  idempotencyKey: string,
+  fields: Pick<ContactFields, "name"> & Partial<ContactFields>,
+): TestAdd {
+  const input: AddContactInput = {
+    idempotency_key: idempotencyKey,
+    email: "",
+    phone: "",
+    company: "",
+    notes: "",
+    ...fields,
+  };
+  return { input, contact: buildNewContact(input, TEST_ADD_CREATED_AT) };
+}

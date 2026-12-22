@@ -222,7 +222,7 @@ Retention and pruning, storage keys, the "never sent" record and the evidence ru
 
 ### Write coordinator
 
-Every application write goes through one Durable Object ([ADR-004](docs/architecture/decisions/ADR-004-durable-object-write-coordinator.md)). Its logic is the Cloudflare-free `ContactWriteCoordinator` in [`src/application/writes/`](src/application/writes/), which uses the `ContactRepository` port and a `JournalStore` port. [`src/coordinator/`](src/coordinator/) adapts it to Cloudflare: the `WriteCoordinator` Durable Object class, the journal in the object's durable storage, and the object's identity. No route, MCP tool or administrative method reaches it yet; `add_contact` will be its first caller.
+Every application write goes through one Durable Object ([ADR-004](docs/architecture/decisions/ADR-004-durable-object-write-coordinator.md)). Its logic is the Cloudflare-free `ContactWriteCoordinator` in [`src/application/writes/`](src/application/writes/), which uses the `ContactRepository` port and a `JournalStore` port. [`src/coordinator/`](src/coordinator/) adapts it to Cloudflare: the `WriteCoordinator` Durable Object class, the journal in the object's durable storage, and the object's identity. No route, MCP tool or administrative method reaches it yet; the `add_contact` MCP tool (a later issue) will be its first caller.
 
 **Binding and identity.** `wrangler.jsonc` binds the class `WriteCoordinator` as `WRITE_COORDINATOR`, created by migration `v1` with SQLite-backed storage. `getWriteCoordinator` addresses the object named `JSON.stringify([spreadsheetId, sheetName])`, from validated configuration only: no version, deployment ID or timestamp. The class name, binding, namespace and naming scheme hold the journal, so changing any of them is a planned migration, not a routine edit. Changing the configured spreadsheet or worksheet addresses a different coordinator; an operator must first confirm the current one holds no `PENDING` or `UNRESOLVED` entry.
 
@@ -234,11 +234,20 @@ Every application write goes through one Durable Object ([ADR-004](docs/architec
 2. rejects the write with `WRITE_UNRESOLVED` if any entry is `UNRESOLVED`;
 3. reconciles every `PENDING` entry, oldest first, and rejects the write with `WRITE_UNRESOLVED` unless each becomes `SUCCEEDED` or `FAILED`;
 4. prunes eligible entries (see retention below);
-5. stores a `PENDING` entry with `attempt_count` 0 and waits until it is durable (`put` then `sync()`);
-6. at the dispatch boundary, durably stores `attempt_count` 1, then calls `append` exactly once;
-7. records `SUCCEEDED` for success, `FAILED` for a definite rejection (a repository error with `outcomeUnknown: false`), and for anything else (timeout, lost connection, 5xx, an unexpected error) reconciles immediately.
+5. applies the add rules (below) to contacts it re-reads with `findAll`; a result decided here writes and journals nothing;
+6. builds the canonical contact (derived ID, `created_at` from its clock, blank `updated_at`), stores a `PENDING` entry with `attempt_count` 0 and waits until it is durable (`put` then `sync()`);
+7. at the dispatch boundary, durably stores `attempt_count` 1, then calls `append` exactly once;
+8. records `SUCCEEDED` for success, `FAILED` for a definite rejection (a repository error with `outcomeUnknown: false`), and for anything else (timeout, lost connection, 5xx, an unexpected error) reconciles immediately.
 
-Every stored entry is validated with the M3.1 journal schema, and every status change with `validateStatusTransition`. Contact creation rules (idempotent replay, duplicate email detection) are not implemented yet: they arrive with `add_contact`, inside the same critical section.
+Every stored entry is validated with the M3.1 journal schema, and every status change with `validateStatusTransition`.
+
+**Add rules** (`ContactWriteCoordinator.add`, rules in [`src/application/contacts/add-contact.ts`](src/application/contacts/add-contact.ts); FR-04, FR-08). The request is validated and normalized again with `addContactInputSchema`, because it crosses the Durable Object RPC boundary. In step 5:
+
+- If a contact with the ID derived from the idempotency key exists, the add is decided by its payload. The comparison uses `canonicalAddPayload`, the input of the journaled payload hash, with `created_at` and `updated_at` taken from the stored row (the request cannot carry them), so it is true exactly when the five normalized editable fields are equal. Equal: `IDEMPOTENT_REPLAY` with the stored contact. Different: `IDEMPOTENCY_CONFLICT`.
+- Otherwise, every contact whose email matches under `normalizeEmailForComparison` (trim and lowercase only) is returned as `DUPLICATE_CONTACT`, in worksheet order. Each candidate carries the stored contact, its `record_version` and, per field, `missing` (stored blank, value proposed), `equal`, `different` or `not_proposed` (no value proposed). A blank email matches nothing; phone numbers are not compared (phone-only duplicate detection is deferred).
+- Otherwise the contact is appended (`CREATED`).
+
+None of the first three outcomes appends, updates or journals anything. A retry of an add whose entry is `UNRESOLVED` returns `WRITE_UNRESOLVED`, like every write while an entry is unresolved; a retry whose interrupted `PENDING` entry reconciles to `SUCCEEDED` returns `IDEMPOTENT_REPLAY`. Google Sheets has no unique constraint, so this protects against this server's own concurrent and retried writes only, not against external editors.
 
 **Reconciliation** only reads the sheet; an ambiguous write is never sent again.
 
