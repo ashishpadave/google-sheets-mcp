@@ -1,0 +1,88 @@
+name: Feature or engineering issue
+description: Plan a unit of implementation work, with its scope and acceptance criteria.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Only the objective is required, so you can record an idea early and refine this issue in place.
+        **Implementation starts only after the owner has approved the scope and acceptance criteria.**
+        Workflow: [docs/development/github-workflow.md](https://github.com/ashishpadave/google-sheets-mcp/blob/main/docs/development/github-workflow.md)
+
+  - type: textarea
+    id: objective
+    attributes:
+      label: Objective
+      description: What this issue should achieve, in one or two sentences.
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: The problem or need behind this work, and why it matters now.
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What is included. List the files, components or behaviours affected where known.
+
+  - type: textarea
+    id: requirements
+    attributes:
+      label: Requirements
+      description: Functional and non-functional requirements. Reference docs/requirements/ where they apply.
+
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: Acceptance criteria
+      description: Numbered, verifiable criteria. The PR verifies each one with evidence.
+      placeholder: |
+        1. ...
+        2. ...
+
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints
+      description: Architecture (ADRs), security, data, cost or deployment constraints.
+
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: Issues, decisions or external prerequisites this work depends on.
+
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+      description: What this issue deliberately does not include.
+
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification evidence
+      description: The evidence the PR must provide, such as tests, commands, manual checks or the environment.
+
+  - type: textarea
+    id: workflow
+    attributes:
+      label: Expected PR workflow
+      description: Edit only if this issue needs something different.
+      value: |
+        - Feature branch from the latest `main`; focused commits and pushes.
+        - Draft PR opened early, linked with `Refs #N`, and kept a draft through implementation and review remediation.
+        - ChatGPT reviews the PR diff on GitHub; Claude remediates in the same branch and replies to each comment.
+        - After final acceptance-criteria verification: `Closes #N`, and the PR is marked ready for review.
+        - The owner alone authorises the merge. No merge, push to `main` or closing of this issue without explicit approval.
+
+  - type: checkboxes
+    id: readiness
+    attributes:
+      label: Readiness
+      description: Tick when the owner has approved this issue for implementation.
+      options:
+        - label: Scope and acceptance criteria approved by the owner

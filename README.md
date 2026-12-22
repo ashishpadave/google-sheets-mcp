@@ -147,6 +147,7 @@ Not part of the current work. There is no deploy script, and `wrangler.jsonc` di
 - [Architecture](docs/architecture/architecture.md)
 - [Architecture decision records](docs/architecture/decisions/)
 - [Architecture evidence](docs/architecture/evidence/): historical spike findings cited by ADR-004 and ADR-005, not the current implementation
+- [GitHub workflow](docs/development/github-workflow.md): how issues, branches, pull requests, review and merge approval fit together, and the issue and PR templates
 
 ## Status and next steps
 
