@@ -189,7 +189,7 @@ Any other argument is rejected, so a caller cannot choose a spreadsheet, workshe
 
 Failures are tool errors (`isError: true`) with the text `{"error":{"code":"…","message":"…"}}`. The code comes from the [architecture's error model](docs/architecture/architecture.md#10-error-model), and the message is fixed text. Invalid arguments are rejected by the MCP SDK before the tool runs, and the message names the rule, not the value. Each failure logs one line holding the tool, code and repository reason, never contact data, credentials or configured values.
 
-The tool receives the repository from `getIsolateContactRepository(getConfig(env))`, so only the configured spreadsheet and worksheet are used. Configuration is resolved when the tool is called, so discovery works without it. To try it with a synthetic spreadsheet and MCP Inspector, see the [search demo](docs/demo/search-contacts-demo.md).
+The tool receives the repository from `getIsolateContactRepository(getConfig(env))`, so only the configured spreadsheet and worksheet are used. Configuration is resolved when the tool is called, so discovery works without it. To try it with a synthetic spreadsheet in MCP Inspector or Claude Desktop, see the [search demo](docs/demo/search-contacts-demo.md).
 
 ### Write journal model
 
@@ -292,6 +292,7 @@ Not part of the current work. There is no deploy script, and `wrangler.jsonc` di
 - [Architecture](docs/architecture/architecture.md)
 - [Architecture decision records](docs/architecture/decisions/)
 - [Architecture evidence](docs/architecture/evidence/): historical spike findings cited by ADR-004 and ADR-005, not the current implementation
+- [Search demo](docs/demo/search-contacts-demo.md): synthetic spreadsheet seed, live Google Sheets check, and MCP Inspector and Claude Desktop walkthroughs
 - [GitHub workflow](docs/development/github-workflow.md): how issues, branches, pull requests, review and merge approval fit together, and the issue and PR templates
 
 ## Status and next steps
