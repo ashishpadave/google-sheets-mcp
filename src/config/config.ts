@@ -72,6 +72,7 @@ export class ConfigurationError extends Error {
 const SPREADSHEET_ID = /^[A-Za-z0-9_-]{20,128}$/;
 const SHEET_NAME_MAX_LENGTH = 100; // Google Sheets' own limit on sheet titles.
 // Printable characters only: no control characters (C0, DEL, C1).
+// biome-ignore lint/suspicious/noControlCharactersInRegex: this pattern exists to detect control characters.
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/;
 // RFC 6750 b64token characters; at least 32 of them for a high-entropy token.
 const BEARER_TOKEN = /^[A-Za-z0-9\-._~+/]+=*$/;
