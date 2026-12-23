@@ -2,7 +2,7 @@
 
 A model-independent Model Context Protocol (MCP) server that exposes a small, controlled set of contact-management operations backed by a designated Google Sheet.
 
-**Project status:** MVP 0.1 requirements approved; TypeScript/Cloudflare Workers architecture approved 2026-12-22. Implementation has started: the Worker foundation, a stateless MCP endpoint, configuration validation, Google service-account authentication, the contact domain model, the Google Sheets repository adapter, the write journal model and the write coordinator Durable Object are in place. All three CRM tools are implemented: read-only `search_contacts`, and `add_contact` and `enhance_contact` through the write coordinator (see [Development](#development)). Every request to the MCP endpoint needs the configured bearer token (see [Endpoint authentication](#endpoint-authentication)). Nothing is deployed publicly.
+**Project status:** MVP 0.1 requirements approved; TypeScript/Cloudflare Workers architecture approved 2026-12-22. Implementation has started: the Worker foundation, a stateless MCP endpoint, configuration validation, Google service-account authentication, the contact domain model, the Google Sheets repository adapter, the write journal model and the write coordinator Durable Object are in place. All three CRM tools are implemented: read-only `search_contacts`, and `add_contact` and `enhance_contact` through the write coordinator (see [Development](#development)). Every request to the MCP endpoint needs the configured bearer token (see [Endpoint authentication](#endpoint-authentication)). The Worker is [deployed](#deployment) with synthetic data only.
 
 > Independent portfolio demonstration; not a client engagement.
 
@@ -61,7 +61,7 @@ No Docker deployment, PostgreSQL, Redis, Cloudflare Tunnel or Caddy is used.
 
 ## Development
 
-Everything below runs locally, and nothing is deployed. No Cloudflare account is needed. The tests need no Google credentials or network access, and `npm run dev` starts without them. `/mcp` needs a valid `MCP_BEARER_TOKEN` in the [configuration](#configuration) and rejects every request without one. The Google values are read only by a tool call; without them, the call returns a `CONFIGURATION_ERROR` tool error.
+Everything below runs locally. No Cloudflare account is needed. The tests need no Google credentials or network access, and `npm run dev` starts without them. `/mcp` needs a valid `MCP_BEARER_TOKEN` in the [configuration](#configuration) and rejects every request without one. The Google values are read only by a tool call; without them, the call returns a `CONFIGURATION_ERROR` tool error.
 
 ### Prerequisites
 
@@ -136,7 +136,7 @@ Rotate the token on a schedule that suits you, and at once if it may have leaked
 1. **Generate** a new random token: `node -e "console.log(crypto.randomBytes(32).toString('base64url'))"`. Do not put it in a command line, an issue, a PR or a log.
 2. **Update the secret.**
    - Local: replace `MCP_BEARER_TOKEN` in `.dev.vars`.
-   - Deployed Worker (once deployment is approved): run `npx wrangler secret put MCP_BEARER_TOKEN` and paste the token at the prompt.
+   - Deployed Worker: run `npx wrangler secret put MCP_BEARER_TOKEN` and paste the token at the prompt.
 3. **Restart or redeploy.** Locally, stop and restart `npm run dev`. `wrangler secret put` creates and deploys a new Worker version itself. If you use gradual deployments, run `npx wrangler versions secret put MCP_BEARER_TOKEN` instead and deploy that version to 100% of traffic.
 4. **Update the clients** with the new token.
 5. **Verify both tokens** with the check below: the new one must give `200` and the old one `401`. If the old token still works, the old version is still running: repeat step 3.
@@ -540,9 +540,9 @@ Transport (`http/`, `mcp/handler.ts`) is kept apart from MCP server definition (
 
 ### Deployment
 
-**Prepared, not deployed.** `wrangler.jsonc` is configured for Cloudflare's native `workers.dev` HTTPS endpoint, so running `wrangler deploy` with a logged-in account would publish the Worker. Do not run it without the owner's approval: the deployment has its own issue. There is deliberately no deploy script.
+**Deployed** to Cloudflare's native `workers.dev` endpoint, `https://google-sheets-crm-mcp.ashishpadave.workers.dev/mcp`, as a demonstration with synthetic contacts. Every MCP request needs the bearer token. Running `wrangler deploy` with a logged-in account publishes a new version, so do not run it without the owner's approval. There is deliberately no deploy script.
 
-`npm run deploy:check` bundles the Worker and validates the configuration without uploading anything or needing an account. The [Cloudflare deployment guide](docs/deployment/cloudflare-deployment.md) covers prerequisites, variables and secrets, the deployment steps and rollback.
+`npm run deploy:check` bundles the Worker and validates the configuration without uploading anything or needing an account. The [Cloudflare deployment guide](docs/deployment/cloudflare-deployment.md) covers prerequisites, variables and secrets, redeploying without losing the write journal, rollback and known limitations.
 
 ## Documentation
 
@@ -575,9 +575,9 @@ The `enhance_contact` MCP tool ([#44](https://github.com/ashishpadave/google-she
 
 Bearer-token authentication ([#48](https://github.com/ashishpadave/google-sheets-mcp/issues/48)) protects the MCP endpoint and all three tools.
 
-Milestone 4.1 has started. The Cloudflare deployment configuration is prepared and validated locally ([#52](https://github.com/ashishpadave/google-sheets-mcp/issues/52)). Nothing is deployed yet.
+Milestone 4.1 has started. The Cloudflare deployment configuration is prepared and validated locally ([#52](https://github.com/ashishpadave/google-sheets-mcp/issues/52)). The Worker is deployed with synthetic data on a dedicated worksheet ([#53](https://github.com/ashishpadave/google-sheets-mcp/issues/53)).
 
-Next: the first deployment, the deployed persistence test and the operator resolution mechanism, each in its own issue, built on this foundation.
+Next: the deployed persistence test ([#54](https://github.com/ashishpadave/google-sheets-mcp/issues/54)), the deployed check of all MCP tools ([#55](https://github.com/ashishpadave/google-sheets-mcp/issues/55)) and the operator resolution mechanism, each in its own issue, built on this foundation.
 
 ## Licence
 

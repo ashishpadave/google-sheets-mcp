@@ -1,8 +1,17 @@
 # Cloudflare deployment guide
 
-**Status: prepared, not deployed.** The configuration is validated locally only (issue [#52](https://github.com/ashishpadave/google-sheets-mcp/issues/52)). No Cloudflare resource has been created and no secret provisioned. Sections 1–4 are preparation. Sections 5–7 describe the deployment itself, which has its own issue and needs the owner's approval; those commands have not been run.
+**Status: deployed on 2026-12-23** (issue [#53](https://github.com/ashishpadave/google-sheets-mcp/issues/53)), from `main` at `5ea2d8b`. This is a demonstration with synthetic contacts, not a production service.
 
-Deployment is manual, with the pinned Wrangler. The target is Cloudflare's native HTTPS endpoint, `https://google-sheets-crm-mcp.<account-subdomain>.workers.dev/mcp`. There is no custom domain, route, tunnel or CI/CD.
+| | |
+|---|---|
+| MCP endpoint | `https://google-sheets-crm-mcp.ashishpadave.workers.dev/mcp` (bearer token required) |
+| Health check | `https://google-sheets-crm-mcp.ashishpadave.workers.dev/health` |
+| Worksheet | `Deployed`, a dedicated tab of the synthetic spreadsheet |
+| Durable Object | `WRITE_COORDINATOR` → `WriteCoordinator`, migration `v1` |
+
+Sections 1–4 are preparation. Section 5 covers the first deployment, which is done, and every later one. The rollback and offline steps in sections 6 and 7 have not been run. Section 8 lists what is still unverified.
+
+Deployment is manual, with the pinned Wrangler. The target is Cloudflare's native HTTPS endpoint, `https://google-sheets-crm-mcp.ashishpadave.workers.dev/mcp`. There is no custom domain, route, tunnel or CI/CD.
 
 ## 1. Prerequisites and account limits
 
@@ -80,9 +89,11 @@ The dry run must list `env.WRITE_COORDINATOR (WriteCoordinator)`. It cannot chec
 
 ## 5. Deploy (requires approval)
 
-Run these in Bash from an up-to-date `main`, after section 4 passes. `main` must contain the rate limiter ([#57](https://github.com/ashishpadave/google-sheets-mcp/issues/57), `src/http/rate-limit.ts`), which the owner made a mandatory prerequisite.
+### First deployment (done, do not repeat)
 
-1. **Deploy with the two variables.** Reading them from a prompt keeps them out of the shell history. The Worker rejects all MCP requests until step 2.
+These steps are kept as a record, and for deploying to another account. Run these in Bash from an up-to-date `main`, after section 4 passes. `main` must contain the rate limiter ([#57](https://github.com/ashishpadave/google-sheets-mcp/issues/57), `src/http/rate-limit.ts`), which the owner made a mandatory prerequisite.
+
+1. **Deploy with the two variables.** Reading them from a prompt keeps them out of the shell history. The Worker rejects all MCP requests until the secrets of step 2 exist.
 
    ```sh
    read -rs SPREADSHEET_ID   # paste, then press Enter
@@ -93,7 +104,7 @@ Run these in Bash from an up-to-date `main`, after section 4 passes. `main` must
    unset SPREADSHEET_ID SHEET_NAME
    ```
 
-2. **Provision the secrets.** Each command deploys a new version immediately. Use a new token, not the local one ([how to generate it](../../README.md#rotating-the-token)).
+2. **Provision the secrets.** Each command deploys a new version immediately. They can also be set before step 1, as was done here: Wrangler then creates a placeholder Worker of the same name, which step 1 replaces. Use a new token, not the local one ([how to generate it](../../README.md#rotating-the-token)).
 
    ```sh
    npx wrangler secret put GOOGLE_SERVICE_ACCOUNT_JSON < /path/outside/the/repository/key.json
@@ -101,9 +112,31 @@ Run these in Bash from an up-to-date `main`, after section 4 passes. `main` must
    npx wrangler secret list                      # names only, never values
    ```
 
-3. **Check the endpoint.** `GET /health` must return `200`. `/mcp` must return `401` without the token and `200` for an authenticated `initialize`.
+3. **Check the endpoint.** `GET /health` must return `200`, and `/mcp` must return `401` without a token. Then run this in Bash. Run the `read` line on its own and paste the token before pasting the rest; otherwise `read` takes the next line as the token. The check never displays the token or puts it in the shell history or the process list:
 
-**Later deployments** run `npx wrangler deploy` without `--var`. Check in the dashboard that both variables are still present afterwards.
+   ```sh
+   URL=https://google-sheets-crm-mcp.ashishpadave.workers.dev/mcp
+   read -rs TOKEN   # paste the token, then press Enter
+   mcp() {
+     printf 'Authorization: Bearer %s\n' "$TOKEN" | curl -sS -w '\nHTTP %{http_code}\n' "$URL" \
+       -H @- -H 'Content-Type: application/json' \
+       -H 'Accept: application/json, text/event-stream' -d "$1"
+   }
+   mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"deploy-check","version":"1"}}}'
+   mcp '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_contacts","arguments":{"query":"Lindqvist"}}}'
+   unset TOKEN
+   ```
+
+   Both requests must return `200`, and the second must return one synthetic contact. A `401` means the token is not the deployed one.
+
+### Later deployments: keep the journal
+
+The write journal lives in the existing Durable Object. A redeployment keeps it only if the Worker keeps addressing the same object:
+
+1. **Do not change** the Worker `name`, the `WRITE_COORDINATOR` binding, the `WriteCoordinator` class, the `v1` migration, the object name in `identity.ts`, or either Google Sheets variable. Do not use `--name` or `--env`, and do not delete the Worker first. Any of these leaves the journal behind, hiding unresolved writes.
+2. From an up-to-date `main`, run section 4. `deployment-config.test.ts` guards the values in the repository, but not the variables stored on Cloudflare.
+3. Run `npx wrangler deploy`, **without `--var`**. `keep_vars` keeps the stored variables, and the secrets stay as they are.
+4. In the dashboard, check that both variables are present and unchanged. Then repeat the endpoint check above.
 
 Never paste the variables, the secrets or unreviewed command output into an issue, PR or log.
 
@@ -123,3 +156,11 @@ npx wrangler rollback <version-id>
 
 - **To stop access and keep the journal:** disable the `workers.dev` address in the dashboard. The next `wrangler deploy` enables it again unless `workers_dev` is set to `false` first.
 - **Do not delete the Worker or the `WriteCoordinator` class to roll back.** Deleting the class permanently deletes its journal, including unresolved writes. Assume the same for deleting the Worker.
+
+## 8. Known limitations
+
+- **Journal persistence is unverified on Cloudflare.** Whether the journal survives eviction and redeployment is checked in [#54](https://github.com/ashishpadave/google-sheets-mcp/issues/54). `wrangler deploy` without `--var` has not been run yet either.
+- **The MCP tools are not yet verified as a whole on the deployed endpoint.** That is [#55](https://github.com/ashishpadave/google-sheets-mcp/issues/55).
+- **CPU time with a large worksheet is unmeasured** (section 1).
+- **Plain HTTP is also answered.** `http://` requests to the `workers.dev` address are served, not redirected. Always configure clients with the `https://` URL, or the bearer token travels unencrypted.
+- **An unresolved write blocks all writes**, and no tool exists yet to resolve one.
