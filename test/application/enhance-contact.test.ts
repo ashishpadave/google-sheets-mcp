@@ -111,15 +111,35 @@ describe("planEnhancement: replace_fields", () => {
     });
   });
 
-  it("may set a blank field", async () => {
-    const plan = planOf(
-      await planEnhancement(
-        await input({ replace_fields: { notes: "Prefers email." } }),
-        current,
-        UPDATED_AT,
-      ),
+  it("rejects the whole request when a target is blank", async () => {
+    const result = await planEnhancement(
+      await input({
+        replace_fields: { notes: "n", company: "Engines Ltd", phone: "1" },
+      }),
+      current,
+      UPDATED_AT,
     );
-    expect(plan.changed_fields).toEqual(["notes"]);
+    expect(result).toEqual({
+      ok: false,
+      code: "REPLACE_TARGET_BLANK",
+      fields: ["phone", "notes"],
+    });
+  });
+
+  it("rejects a blank target even when a fill is valid", async () => {
+    const result = await planEnhancement(
+      await input({
+        fill_fields: { phone: "1" },
+        replace_fields: { notes: "n" },
+      }),
+      current,
+      UPDATED_AT,
+    );
+    expect(result).toEqual({
+      ok: false,
+      code: "REPLACE_TARGET_BLANK",
+      fields: ["notes"],
+    });
   });
 
   it("ignores a replacement equal to the current value", async () => {
@@ -164,6 +184,22 @@ describe("planEnhancement: rejections", () => {
       UPDATED_AT,
     );
     expect(result).toEqual({ ok: false, code: "NO_EFFECTIVE_CHANGES" });
+  });
+
+  it("reports a populated fill target before a blank replacement target", async () => {
+    const result = await planEnhancement(
+      await input({
+        fill_fields: { name: "Someone Else" },
+        replace_fields: { notes: "n" },
+      }),
+      current,
+      UPDATED_AT,
+    );
+    expect(result).toEqual({
+      ok: false,
+      code: "FILL_TARGET_POPULATED",
+      fields: ["name"],
+    });
   });
 
   it("reports a populated fill target before no-change", async () => {

@@ -64,6 +64,11 @@ export type EnhancementPlanRejectionCode =
    * must select the field for replacement instead.
    */
   | "FILL_TARGET_POPULATED"
+  /**
+   * `replace_fields` holds a value for a field that is blank. Replacement
+   * is only for populated fields; blank fields go in `fill_fields`.
+   */
+  | "REPLACE_TARGET_BLANK"
   /** Every requested value already equals the current value. */
   | "NO_EFFECTIVE_CHANGES";
 
@@ -73,6 +78,12 @@ export type EnhancementPlanResult =
       readonly ok: false;
       readonly code: "FILL_TARGET_POPULATED";
       /** The populated fields `fill_fields` asked to fill, in worksheet order. */
+      readonly fields: readonly ContactFieldName[];
+    }
+  | {
+      readonly ok: false;
+      readonly code: "REPLACE_TARGET_BLANK";
+      /** The blank fields `replace_fields` asked to replace, in worksheet order. */
       readonly fields: readonly ContactFieldName[];
     }
   | { readonly ok: false; readonly code: "NO_EFFECTIVE_CHANGES" };
@@ -86,8 +97,13 @@ export type EnhancementPlanResult =
  * - `fill_fields`: a blank current field takes the value; a populated field
  *   with an equal value is no change; a populated field with a different
  *   value rejects the request with `FILL_TARGET_POPULATED`.
- * - `replace_fields`: a different value replaces the current value, and a
- *   blank current field takes the value; an equal value is no change.
+ * - `replace_fields`: a different value replaces the populated current
+ *   value; an equal value is no change; a blank current field rejects the
+ *   request with `REPLACE_TARGET_BLANK`.
+ *
+ * A rejection applies to the whole request: nothing is planned in part. If
+ * both kinds of invalid target are present, `FILL_TARGET_POPULATED` is
+ * reported.
  *
  * Requested values that equal the current value are not changes and are
  * left out of `changed_fields`. A request with no change at all is rejected
@@ -122,6 +138,7 @@ export async function planEnhancement(
   };
   const changed: ContactFieldName[] = [];
   const populatedFillTargets: ContactFieldName[] = [];
+  const blankReplaceTargets: ContactFieldName[] = [];
 
   for (const field of CONTACT_FIELD_NAMES) {
     const fillValue = fill[field];
@@ -142,6 +159,10 @@ export async function planEnhancement(
       populatedFillTargets.push(field);
       continue;
     }
+    if (status === "missing" && replaceValue !== undefined) {
+      blankReplaceTargets.push(field);
+      continue;
+    }
     fields[field] = proposed;
     changed.push(field);
   }
@@ -151,6 +172,13 @@ export async function planEnhancement(
       ok: false,
       code: "FILL_TARGET_POPULATED",
       fields: populatedFillTargets,
+    };
+  }
+  if (blankReplaceTargets.length > 0) {
+    return {
+      ok: false,
+      code: "REPLACE_TARGET_BLANK",
+      fields: blankReplaceTargets,
     };
   }
   if (changed.length === 0) {

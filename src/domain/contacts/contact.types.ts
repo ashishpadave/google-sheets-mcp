@@ -59,7 +59,7 @@ export interface EnhanceContactInput {
   expected_record_version: string;
   /** Values to write only where the current field is blank. */
   fill_fields?: ContactEnhancementFields | undefined;
-  /** Values explicitly selected to replace the current values. */
+  /** Values explicitly selected to replace populated current values. */
   replace_fields?: ContactEnhancementFields | undefined;
   /** The client's explicit confirmation. Always `true`. */
   confirm: true;
