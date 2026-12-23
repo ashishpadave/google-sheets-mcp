@@ -1,6 +1,6 @@
 // Wrangler configuration for the Google Sheets CRM MCP Worker.
-// Local development only (ADR-005). Nothing in this file creates Cloudflare
-// resources; resources and deployment are introduced by later, approved issues.
+// Used by local development and by manual deployment, which needs its own
+// owner approval: see docs/deployment/cloudflare-deployment.md.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "google-sheets-crm-mcp",
@@ -13,11 +13,14 @@
   // so the guard is type-checking: tsconfig.json checks src/ against the
   // workerd runtime types alone, where Node.js globals and modules do not exist.
   "compatibility_flags": [],
-  // workers_dev: false suppresses the workers.dev address, and
-  // preview_urls: false suppresses preview URLs. Neither setting prevents
-  // `wrangler deploy` from uploading the Worker to Cloudflare.
-  "workers_dev": false,
+  // Serve the Worker at https://<name>.<account subdomain>.workers.dev, its
+  // only public address: no routes, custom domain or preview URLs.
+  "workers_dev": true,
   "preview_urls": false,
+  // GOOGLE_SPREADSHEET_ID and GOOGLE_SHEET_NAME are set on the deployed Worker,
+  // never here, because this file is tracked. Without keep_vars, a deployment
+  // would delete them. Secrets are not deleted by deployments.
+  "keep_vars": true,
   // The single write coordinator (ADR-004). The binding name, class name,
   // namespace and the object name derived in src/coordinator/identity.ts are
   // a compatibility commitment: the write journal lives in that object, so

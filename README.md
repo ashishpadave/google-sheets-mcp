@@ -150,7 +150,7 @@ check   # old token: 401
 
 ### Configuration
 
-The Worker reads four values. Locally they live in `.dev.vars`, which Git ignores; in a deployment they would be Worker secrets (deployment is not part of the current work). Never commit them, and never put them in `wrangler.jsonc`.
+The Worker reads four values. Locally they live in `.dev.vars`, which Git ignores; in a deployment the two credentials are Worker secrets and the two Google Sheets values are Worker variables ([deployment guide](docs/deployment/cloudflare-deployment.md#3-variables-and-secrets)). Never commit them, and never put them in `wrangler.jsonc`.
 
 | Variable | Holds | Validation |
 |---|---|---|
@@ -453,6 +453,7 @@ npm run typecheck   # strict TypeScript: Worker code, tests and tooling
 npm run lint        # Biome lint (recommended rules)
 npm run format      # apply Biome formatting; format:check only verifies
 npm run check       # generated types up to date + format:check + lint + typecheck + tests
+npm run deploy:check  # bundle and validate the deployment configuration (dry run); uploads nothing
 npm run test:live   # live Google Sheets checks (search, add, enhance); need .dev.vars (not part of check)
 ```
 
@@ -510,7 +511,7 @@ test/                 Vitest tests, run in workerd (helpers/ holds test fixtures
                       Sheets check, run only by npm run test:live)
 docs/demo/            Synthetic demo spreadsheet seed and search demo guide
 biome.json            Biome formatting and lint configuration
-wrangler.jsonc        Wrangler configuration (local development; write coordinator binding)
+wrangler.jsonc        Wrangler configuration (workers.dev endpoint; write coordinator binding)
 .dev.vars.example     Placeholder local configuration; copy to .dev.vars
 ```
 
@@ -518,7 +519,9 @@ Transport (`http/`, `mcp/handler.ts`) is kept apart from MCP server definition (
 
 ### Deployment
 
-Not part of the current work. There is no deploy script, and `wrangler.jsonc` disables `workers_dev` and preview URLs, so an accidental `wrangler deploy` (which needs a logged-in Cloudflare account) would still upload the Worker but publish no public address. Do not run it. Deployment and Cloudflare resources need their own approved issue.
+**Prepared, not deployed.** `wrangler.jsonc` is configured for Cloudflare's native `workers.dev` HTTPS endpoint, so running `wrangler deploy` with a logged-in account would publish the Worker. Do not run it without the owner's approval: the deployment has its own issue. There is deliberately no deploy script.
+
+`npm run deploy:check` bundles the Worker and validates the configuration without uploading anything or needing an account. The [Cloudflare deployment guide](docs/deployment/cloudflare-deployment.md) covers prerequisites, variables and secrets, the deployment steps and rollback.
 
 ## Documentation
 
@@ -532,6 +535,7 @@ Not part of the current work. There is no deploy script, and `wrangler.jsonc` di
 - [Search demo](docs/demo/search-contacts-demo.md): synthetic spreadsheet seed, live Google Sheets check, and MCP Inspector and Claude Desktop walkthroughs
 - [add_contact demo](docs/demo/add-contact-demo.md): reliability tests, live add check on an isolated worksheet, MCP Inspector walkthrough, and the guarantees and limits of unresolved writes
 - [enhance_contact demo](docs/demo/enhance-contact-demo.md): reliability tests, live enhancement check, MCP Inspector walkthrough, and the external-editor race
+- [Cloudflare deployment guide](docs/deployment/cloudflare-deployment.md): prerequisites, variables and secrets, validation, deployment steps and rollback
 - [GitHub workflow](docs/development/github-workflow.md): how issues, branches, pull requests, review and merge approval fit together, and the issue and PR templates
 
 ## Status and next steps
@@ -550,7 +554,9 @@ The `enhance_contact` MCP tool ([#44](https://github.com/ashishpadave/google-she
 
 Bearer-token authentication ([#48](https://github.com/ashishpadave/google-sheets-mcp/issues/48)) protects the MCP endpoint and all three tools.
 
-Next: the deployed persistence test and the operator resolution mechanism, each in its own issue, built on this foundation.
+Milestone 4.1 has started. The Cloudflare deployment configuration is prepared and validated locally ([#52](https://github.com/ashishpadave/google-sheets-mcp/issues/52)). Nothing is deployed yet.
+
+Next: the first deployment, the deployed persistence test and the operator resolution mechanism, each in its own issue, built on this foundation.
 
 ## Licence
 
