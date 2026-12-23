@@ -13,12 +13,15 @@ import { createTokenEndpointMock } from "./test/integration/token-endpoint.node.
 // real ones. Live checks use vitest.live.config.ts instead.
 const tokenEndpoint = createTokenEndpointMock();
 
-/** Blank configuration: `getConfig` reports every value as missing. */
-const NO_CONFIGURATION = {
+/**
+ * Blank Google configuration, which `getConfig` reports as missing, and a
+ * synthetic bearer token, so that tests can pass endpoint authentication.
+ */
+const UNIT_TEST_CONFIGURATION = {
   GOOGLE_SERVICE_ACCOUNT_JSON: "",
   GOOGLE_SPREADSHEET_ID: "",
   GOOGLE_SHEET_NAME: "",
-  MCP_BEARER_TOKEN: "",
+  MCP_BEARER_TOKEN: "unit-test-mcp-bearer-token-0123456789",
 };
 
 /** Refuses any outbound request a unit test makes by mistake. */
@@ -37,7 +40,7 @@ export default defineConfig({
           cloudflareTest({
             wrangler: { configPath: "./wrangler.jsonc" },
             miniflare: {
-              bindings: NO_CONFIGURATION,
+              bindings: UNIT_TEST_CONFIGURATION,
               outboundService: refuseNetwork,
             },
           }),

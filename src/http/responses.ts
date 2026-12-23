@@ -1,11 +1,15 @@
 /**
- * HTTP response helpers for non-MCP routes.
+ * HTTP response helpers for everything answered outside the MCP handler.
  *
  * Error bodies use a stable, machine-readable `code` and a short message.
  * They never echo request content.
  */
 
-export type HttpErrorCode = "NOT_FOUND" | "METHOD_NOT_ALLOWED";
+export type HttpErrorCode =
+  | "NOT_FOUND"
+  | "METHOD_NOT_ALLOWED"
+  | "UNAUTHENTICATED"
+  | "CONFIGURATION_ERROR";
 
 export function jsonResponse(
   status: number,
@@ -33,6 +37,24 @@ export function errorResponse(
 
 export function notFound(): Response {
   return errorResponse(404, "NOT_FOUND", "Not found.");
+}
+
+/** The one answer to every missing, malformed or incorrect credential. */
+export function unauthenticated(): Response {
+  return errorResponse(
+    401,
+    "UNAUTHENTICATED",
+    "A valid bearer token is required.",
+    { "www-authenticate": "Bearer" },
+  );
+}
+
+export function serverNotConfigured(): Response {
+  return errorResponse(
+    500,
+    "CONFIGURATION_ERROR",
+    "The server's configuration is missing or invalid.",
+  );
 }
 
 export function methodNotAllowed(allowed: readonly string[]): Response {

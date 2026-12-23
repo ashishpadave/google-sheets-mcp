@@ -1,4 +1,3 @@
-import { exports } from "cloudflare:workers";
 import {
   Client,
   StreamableHTTPClientTransport,
@@ -6,14 +5,10 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 import { MAX_REQUEST_BODY_BYTES } from "../src/mcp/handler";
 import { SERVER_INFO } from "../src/mcp/server";
+import { authorizedWorkerFetch as workerFetch } from "./helpers/worker";
 
 const MCP_URL = "http://localhost/mcp";
 const MODERN_REVISION = "2026-07-28";
-
-// Routes the client's HTTP traffic through the Worker's own fetch handler,
-// so tests cover the entry point, router and MCP handler together.
-const workerFetch = (input: string | URL | Request, init?: RequestInit) =>
-  exports.default.fetch(new Request(input, init));
 
 const openClients: Client[] = [];
 
