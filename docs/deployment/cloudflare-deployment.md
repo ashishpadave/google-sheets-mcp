@@ -112,7 +112,7 @@ These steps are kept as a record, and for deploying to another account. Run thes
    npx wrangler secret list                      # names only, never values
    ```
 
-3. **Check the endpoint.** `GET /health` must return `200`, and `/mcp` must return `401` without a token. Then run this in Bash. It never displays the token or puts it in the shell history or the process list:
+3. **Check the endpoint.** `GET /health` must return `200`, and `/mcp` must return `401` without a token. Then run this in Bash. Run the `read` line on its own and paste the token before pasting the rest; otherwise `read` takes the next line as the token. The check never displays the token or puts it in the shell history or the process list:
 
    ```sh
    URL=https://google-sheets-crm-mcp.ashishpadave.workers.dev/mcp
