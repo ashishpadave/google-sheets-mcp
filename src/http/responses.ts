@@ -9,6 +9,7 @@ export type HttpErrorCode =
   | "NOT_FOUND"
   | "METHOD_NOT_ALLOWED"
   | "UNAUTHENTICATED"
+  | "RATE_LIMITED"
   | "CONFIGURATION_ERROR";
 
 export function jsonResponse(
@@ -46,6 +47,16 @@ export function unauthenticated(): Response {
     "UNAUTHENTICATED",
     "A valid bearer token is required.",
     { "www-authenticate": "Bearer" },
+  );
+}
+
+/** `Retry-After` is in whole seconds (RFC 9110). */
+export function rateLimited(retryAfterSeconds: number): Response {
+  return errorResponse(
+    429,
+    "RATE_LIMITED",
+    "Too many requests. Retry after the time in the Retry-After header.",
+    { "retry-after": String(retryAfterSeconds) },
   );
 }
 

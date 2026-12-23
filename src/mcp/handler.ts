@@ -23,9 +23,10 @@
  * `search_contacts` reads through the repository, `add_contact` and
  * `enhance_contact` call the coordinator.
  *
- * The handler performs no authentication itself: the router calls it only
- * after `authenticate` (`src/http/authentication.ts`) has accepted the
- * request. Origin checks and rate limiting are not implemented yet.
+ * The handler performs no authentication or rate limiting itself: the router
+ * calls it only after `authenticate` (`src/http/authentication.ts`) and the
+ * rate limit (`src/http/rate-limit.ts`) have accepted the request. Origin
+ * checks are not implemented yet.
  */
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { type AppConfig, getConfig } from "../config/config";

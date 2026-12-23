@@ -24,7 +24,7 @@ Limits as documented by Cloudflare on 2026-12-23 ([Workers](https://developers.c
 - **The Free plan may be too small for CPU time.** Signing the Google JWT and parsing a large worksheet (up to 5,000 contacts) both use CPU, and this has not been measured on Cloudflare. Check it in the deployed tests. Moving to a paid plan is the owner's decision.
 - Cloudflare applies its Browser Integrity Check to every `workers.dev` host. Clients that send a default library `User-Agent` (Cloudflare's example is Python `urllib`) can be refused with error 1010 before the Worker runs.
 - Cloudflare recommends a route or custom domain for production. `workers.dev` is the approved choice for this demonstration.
-- **The approved rate limit (60 requests per minute, burst 10) is not implemented.** Once deployed, `/mcp` is on the public internet with only the bearer token protecting it. The owner has made the limiter ([#57](https://github.com/ashishpadave/google-sheets-mcp/issues/57)) a mandatory prerequisite: do not deploy until it is merged.
+- **The rate limit is per isolate, not global.** Authenticated requests are limited to 60 per minute with a burst of 10 ([rules and limitations](../../README.md#rate-limit)). Cloudflare may serve one client from several isolates, so the effective limit can be higher. Unauthenticated requests are rejected but not limited, and count towards the daily request quota above.
 
 ## 2. Reviewed configuration
 
@@ -80,7 +80,7 @@ The dry run must list `env.WRITE_COORDINATOR (WriteCoordinator)`. It cannot chec
 
 ## 5. Deploy (requires approval)
 
-**Do not start until the rate limiter ([#57](https://github.com/ashishpadave/google-sheets-mcp/issues/57)) is merged.** Then run these in Bash from an up-to-date `main`, after section 4 passes.
+Run these in Bash from an up-to-date `main`, after section 4 passes. `main` must contain the rate limiter ([#57](https://github.com/ashishpadave/google-sheets-mcp/issues/57), `src/http/rate-limit.ts`), which the owner made a mandatory prerequisite.
 
 1. **Deploy with the two variables.** Reading them from a prompt keeps them out of the shell history. The Worker rejects all MCP requests until step 2.
 
