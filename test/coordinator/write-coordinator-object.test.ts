@@ -106,6 +106,14 @@ describe("WriteCoordinator Durable Object", () => {
       ok: false,
       code: "CONFIGURATION_ERROR",
     });
+    await expect(
+      stub.enhanceContact({
+        contact_id: addWrite(1).contact.contact_id,
+        expected_record_version: "a".repeat(64),
+        fill_fields: { notes: "Synthetic note" },
+        confirm: true,
+      }),
+    ).resolves.toEqual({ ok: false, code: "CONFIGURATION_ERROR" });
     const keys = await runInDurableObject(stub, async (_instance, state) => [
       ...(await state.storage.list()).keys(),
     ]);

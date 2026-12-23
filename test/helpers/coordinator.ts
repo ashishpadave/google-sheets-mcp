@@ -1,7 +1,7 @@
 /**
  * Test doubles for the write coordinator: an in-memory journal store that
  * outlives coordinator instances (to simulate a restart), and a contact
- * repository whose append and read behaviour each test scripts.
+ * repository whose write and read behaviour each test scripts.
  */
 import { vi } from "vitest";
 import {
@@ -62,7 +62,7 @@ export class MemoryJournalStore implements JournalStore {
   }
 }
 
-/** What one `append` call does. */
+/** What one `append` or `update` call does. */
 export type AppendBehaviour =
   | "succeed"
   /** Definitely not applied (for example a 400 or 403 answer). */
@@ -81,7 +81,8 @@ export type AppendBehaviour =
 /**
  * A scripted in-memory repository. `appendBehaviours` is consumed one per
  * call; when empty, appends succeed. `beforeAppend` runs at the start of
- * every append, before it is applied.
+ * every append, before it is applied. `updateBehaviours` and
+ * `beforeUpdate` do the same for updates.
  */
 export class ScriptedRepository implements ContactRepository {
   readonly contacts: Contact[] = [];
@@ -89,40 +90,25 @@ export class ScriptedRepository implements ContactRepository {
   beforeAppend: (contact: Contact) => Promise<void> | void = () => undefined;
   /** Set to make every read fail with an upstream error. */
   failReads = false;
-  /** Called when an `interrupt-*` append reaches its interruption point. */
+  updateBehaviours: AppendBehaviour[] = [];
+  beforeUpdate: (contact: Contact) => Promise<void> | void = () => undefined;
+  /** Called when an `interrupt-*` write reaches its interruption point. */
   onInterrupt: () => void = () => undefined;
   readonly append = vi.fn(async (contact: Contact) => {
     await this.beforeAppend(contact);
-    const behaviour = this.appendBehaviours.shift() ?? "succeed";
-    switch (behaviour) {
-      case "succeed":
-        this.contacts.push(structuredClone(contact));
-        return;
-      case "reject":
-        throw new ContactRepositoryError("ACCESS_DENIED", { status: 403 });
-      case "ambiguous-applied":
-        this.contacts.push(structuredClone(contact));
-        throw new ContactRepositoryError("REQUEST_TIMEOUT", {
-          outcomeUnknown: true,
-        });
-      case "ambiguous-not-applied":
-        throw new ContactRepositoryError("REQUEST_TIMEOUT", {
-          outcomeUnknown: true,
-        });
-      case "throw-unknown":
-        this.contacts.push(structuredClone(contact));
-        throw new TypeError("unexpected");
-      case "interrupt-applied":
-        this.contacts.push(structuredClone(contact));
-        this.onInterrupt();
-        return NEVER;
-      case "interrupt-not-applied":
-        this.onInterrupt();
-        return NEVER;
-    }
+    return this.#write(this.appendBehaviours.shift(), () => {
+      this.contacts.push(structuredClone(contact));
+    });
   });
-  readonly update = vi.fn(async () => {
-    throw new Error("update is not used by these tests");
+  readonly update = vi.fn(async (contactId: string, contact: Contact) => {
+    await this.beforeUpdate(contact);
+    return this.#write(this.updateBehaviours.shift(), () => {
+      const index = this.contacts.findIndex((c) => c.contact_id === contactId);
+      if (index === -1) {
+        throw new ContactRepositoryError("CONTACT_NOT_FOUND");
+      }
+      this.contacts[index] = structuredClone(contact);
+    });
   });
   readonly findAll = vi.fn(async () => {
     this.#assertReadable();
@@ -133,6 +119,38 @@ export class ScriptedRepository implements ContactRepository {
     const found = this.contacts.find((c) => c.contact_id === contactId);
     return found === undefined ? null : structuredClone(found);
   });
+
+  async #write(
+    behaviour: AppendBehaviour = "succeed",
+    apply: () => void,
+  ): Promise<void> {
+    switch (behaviour) {
+      case "succeed":
+        apply();
+        return;
+      case "reject":
+        throw new ContactRepositoryError("ACCESS_DENIED", { status: 403 });
+      case "ambiguous-applied":
+        apply();
+        throw new ContactRepositoryError("REQUEST_TIMEOUT", {
+          outcomeUnknown: true,
+        });
+      case "ambiguous-not-applied":
+        throw new ContactRepositoryError("REQUEST_TIMEOUT", {
+          outcomeUnknown: true,
+        });
+      case "throw-unknown":
+        apply();
+        throw new TypeError("unexpected");
+      case "interrupt-applied":
+        apply();
+        this.onInterrupt();
+        return NEVER;
+      case "interrupt-not-applied":
+        this.onInterrupt();
+        return NEVER;
+    }
+  }
 
   #assertReadable(): void {
     if (this.failReads) {

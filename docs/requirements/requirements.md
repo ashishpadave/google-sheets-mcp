@@ -81,6 +81,7 @@ The terms **MUST**, **SHOULD** and **MAY** indicate requirement priority.
 - The `enhance_contact` tool MUST require an explicit confirmation field set to true, a target `contact_id`, the `expected_record_version` value (the opaque SHA-256 `record_version` fingerprint returned in the preview), and the field changes to apply.
 - By default, enhancement MUST fill blank fields only. Replacing a populated field MUST require that field to be explicitly selected for replacement in the request.
 - The server MUST reject attempts to change `contact_id`, `created_at` or other server-managed fields.
+- The server MUST reject an enhancement that would set an email already held by a different contact, using the duplicate email matching above, without changing the spreadsheet.
 - The server MUST update `updated_at` after a successful enhancement.
 - If the contact has changed since the preview, the server MUST reject the stale update and require a fresh search/preview and confirmation. The comparison MUST use the record fingerprint, not only `updated_at`, because manual spreadsheet edits may leave timestamps unchanged.
 - The implementation MUST document that Google Sheets does not provide row-level compare-and-swap; the read/check/write sequence cannot guarantee atomicity against external edits or other application instances.
@@ -185,7 +186,7 @@ Proposed input:
 - `replace_fields`: explicit field/value pairs selected by the user to replace populated values.
 - `confirm`: must be true.
 
-The tool returns the updated record and the fields changed. It rejects stale previews, invalid fields and requests with no effective changes. A requested value equal to the current value is ignored when the request has other effective changes. The whole request is rejected, and the offending fields are identified, if `fill_fields` names a field populated with a different value or `replace_fields` names a blank field. A timed-out enhancement is reconciled by re-reading the contact, not by blindly repeating the write.
+The tool returns the updated record and the fields changed. It rejects stale previews, invalid fields and requests with no effective changes. A requested value equal to the current value is ignored when the request has other effective changes. The whole request is rejected, and the offending fields are identified, if `fill_fields` names a field populated with a different value or `replace_fields` names a blank field. An enhancement that would set an email already held by a different contact is rejected as a duplicate, with the matching contacts. A timed-out enhancement is reconciled by re-reading the contact, not by blindly repeating the write.
 
 ## 5. Out of scope
 

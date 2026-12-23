@@ -1,12 +1,17 @@
 /**
- * The journaled payload hash of an add (ADR-004, "Persistent minimal
- * journal").
+ * The journaled payload hash (ADR-004, "Persistent minimal journal").
  *
  * For `add_contact` the hashed payload is the complete canonical contact the
  * coordinator appends: its derived `contact_id`, the normalized field values
  * and the server-set timestamps. Hashing the whole row makes reconciliation
  * strict: a row with the expected `contact_id` is evidence of success only
  * if every value it holds is the value this operation wrote.
+ *
+ * For `enhance_contact` the same functions hash the complete contact as the
+ * coordinator writes it, with its new `updated_at` (owner decision D1 on
+ * issue #43). There the hash is an audit value only: an enhancement is
+ * reconciled by its expected post-write `record_version`. The names keep
+ * "add" because the format was defined for adds.
  *
  * The digest lets the journal refer to the payload without storing contact
  * field values. It is an unkeyed SHA-256, as ADR-004 specifies, so it is

@@ -82,7 +82,10 @@ interface JournalEntryBase {
   status: JournalStatus;
   /** Lowercase UUID of the contact the operation adds or enhances. */
   contact_id: string;
-  /** SHA-256 of the normalized request payload, 64 lowercase hex digits. */
+  /**
+   * SHA-256 of the complete contact the operation writes, 64 lowercase hex
+   * digits (`hashAddPayload`).
+   */
   payload_hash: string;
   /** When the entry was created, ISO 8601 in UTC (`Z`). */
   created_at: string;

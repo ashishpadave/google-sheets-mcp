@@ -19,8 +19,10 @@
  * 4. prunes eligible entries (`journal-retention.ts`);
  * 5. applies the operation's business rules to contacts re-read from the
  *    sheet in this section (for an add, `#checkAdd`: idempotent retry,
- *    idempotency conflict, duplicate email). A result decided here writes
- *    nothing and journals nothing;
+ *    idempotency conflict, duplicate email; for an enhancement,
+ *    `#checkEnhance`: missing target, stale preview, invalid or empty
+ *    plan, duplicate email). A result decided here writes nothing and
+ *    journals nothing;
  * 6. journals the new operation as `PENDING` with `attempt_count` 0, durably;
  * 7. at the dispatch boundary, durably records `attempt_count` 1, then calls
  *    the repository write exactly once;
@@ -46,6 +48,15 @@
  * decision on PR #38). This applies only to a failed read: a read that
  * succeeds but cannot establish success always gives `UNRESOLVED`.
  *
+ * External edits. The queue serializes this server's writes only. Google
+ * Sheets has no row-level compare-and-swap, so someone editing the
+ * spreadsheet directly can still race with an enhancement: an edit to the
+ * target made after its `record_version` was checked is overwritten,
+ * because `ContactRepository.update` writes the whole row, and rows moved
+ * after the repository located the target can misdirect the write. The
+ * fingerprint check narrows this window but cannot close it (ADR-004,
+ * "Residual consistency risks").
+ *
  * `UNRESOLVED` entries are never changed, pruned or cleared here. Only an
  * operator resolution, which is not implemented, can move them.
  *
@@ -58,10 +69,13 @@ import {
   addContactInputSchema,
   type Contact,
   deriveContactId,
+  type EnhanceContactInput,
+  enhanceContactInputSchema,
   generateRecordVersion,
 } from "../../domain/contacts";
 import {
   type AddJournalEntry,
+  type EnhanceJournalEntry,
   hashAddPayload,
   type JournalEntry,
   type JournalStatus,
@@ -81,6 +95,12 @@ import {
   ContactRepositoryError,
   type ContactRepositoryErrorCode,
 } from "../contacts/contact-repository";
+import {
+  type ContactFieldName,
+  type EnhancementPlan,
+  type EnhancementPlanResult,
+  planEnhancement,
+} from "../contacts/enhance-contact";
 import {
   JOURNAL_PRUNE_BATCH_LIMIT,
   JOURNAL_RETENTION_MS,
@@ -148,6 +168,50 @@ type WriteFailure = Extract<
   { ok: false; code: WriteErrorCode }
 >;
 
+/**
+ * Outcome of `enhance`. Like `AddContactResult`, a plain object that can
+ * cross the Durable Object RPC boundary, holding contact values only where
+ * the caller needs them. A missing target is `CONTACT_NOT_FOUND`, one of
+ * the `WriteErrorCode` values; with an `operation_id` it means the target
+ * disappeared after the checks, before the update was sent.
+ */
+export type EnhanceContactResult =
+  | {
+      readonly ok: true;
+      /** The contact was updated by this call. */
+      readonly outcome: "ENHANCED";
+      readonly operation_id: string;
+      /** The contact as written, with its new `updated_at`. */
+      readonly contact: Contact;
+      /** The fields whose value changed, in worksheet order. Never empty. */
+      readonly changed_fields: readonly ContactFieldName[];
+    }
+  | {
+      readonly ok: false;
+      /**
+       * The target's current `record_version` is not the
+       * `expected_record_version` of the request: it changed since the
+       * preview. A fresh preview and confirmation are needed.
+       */
+      readonly code: "STALE_CONTACT";
+    }
+  /** The request cannot be planned against the current contact. */
+  | Extract<EnhancementPlanResult, { ok: false }>
+  | {
+      readonly ok: false;
+      /**
+       * The enhancement would give the target an email that other contacts
+       * already have (owner decision D2 on issue #43).
+       */
+      readonly code: "DUPLICATE_CONTACT";
+      /**
+       * Every other contact with that email, in worksheet order, compared
+       * with the target as the enhancement would have left it.
+       */
+      readonly candidates: readonly DuplicateCandidate[];
+    }
+  | WriteFailure;
+
 export interface WriteCoordinatorOptions {
   readonly journal: JournalStore;
   readonly repository: ContactRepository;
@@ -208,6 +272,25 @@ export class ContactWriteCoordinator {
     }
   }
 
+  /**
+   * Enhances one existing contact (architecture, section 5.3), serialized
+   * with every other write. `request` is validated and normalized again
+   * with `enhanceContactInputSchema`, because it crosses an RPC boundary.
+   * Never throws: failures are returned as safe error codes.
+   */
+  async enhance(request: EnhanceContactInput): Promise<EnhanceContactResult> {
+    const parsed = enhanceContactInputSchema.safeParse(request);
+    if (!parsed.success) {
+      return { ok: false, code: "VALIDATION_ERROR" };
+    }
+    try {
+      return await this.#queue.run(() => this.#enhance(parsed.data));
+    } catch {
+      // As for `add`.
+      return { ok: false, code: "INTERNAL_ERROR" };
+    }
+  }
+
   /** The critical section of one add. */
   async #add(input: AddContactInput): Promise<AddContactResult> {
     const blocked = await this.#prepareForWrite();
@@ -221,7 +304,7 @@ export class ContactWriteCoordinator {
 
     const createdAt = this.#timestamp();
     const contact = buildNewContact(input, createdAt);
-    let entry: AddJournalEntry = {
+    const entry: AddJournalEntry = {
       operation_id: this.#newOperationId(),
       operation_type: "add",
       status: "PENDING",
@@ -234,31 +317,97 @@ export class ContactWriteCoordinator {
       observations: [],
       resolution: null,
     };
+    const failure = await this.#journalAndDispatch(entry, () =>
+      this.#repository.append(contact),
+    );
+    return (
+      failure ?? {
+        ok: true,
+        outcome: "CREATED",
+        operation_id: entry.operation_id,
+        contact,
+      }
+    );
+  }
+
+  /** The critical section of one enhancement. */
+  async #enhance(input: EnhanceContactInput): Promise<EnhanceContactResult> {
+    const blocked = await this.#prepareForWrite();
+    if (blocked !== null) {
+      return blocked;
+    }
+    const startedAt = this.#timestamp();
+    const checked = await this.#checkEnhance(input, startedAt);
+    if (!checked.ok) {
+      return checked;
+    }
+
+    const { contact, changed_fields, post_write_record_version } = checked.plan;
+    const entry: EnhanceJournalEntry = {
+      operation_id: this.#newOperationId(),
+      operation_type: "enhance",
+      status: "PENDING",
+      contact_id: contact.contact_id,
+      // An audit value: reconciliation uses the record version below.
+      payload_hash: await hashAddPayload(contact),
+      expected_record_version: post_write_record_version,
+      created_at: startedAt,
+      updated_at: startedAt,
+      attempt_count: 0,
+      observations: [],
+      resolution: null,
+    };
+    const failure = await this.#journalAndDispatch(entry, () =>
+      this.#repository.update(contact.contact_id, contact),
+    );
+    return (
+      failure ?? {
+        ok: true,
+        outcome: "ENHANCED",
+        operation_id: entry.operation_id,
+        contact,
+        changed_fields,
+      }
+    );
+  }
+
+  /**
+   * Steps 6 to 8 of every write: journals `entry` (new, `PENDING`, attempt
+   * 0), calls `send` exactly once and records the outcome. Returns the
+   * failure, or `null` when the write succeeded.
+   */
+  async #journalAndDispatch(
+    entry: JournalEntry,
+    send: () => Promise<void>,
+  ): Promise<WriteFailure | null> {
     assertTransition(null, "PENDING");
     await this.#store(entry);
 
     // The dispatch boundary: the attempt is durable before the request.
-    entry = { ...entry, attempt_count: entry.attempt_count + 1 };
-    entry = { ...entry, updated_at: this.#updatedAt(entry) };
-    await this.#store(entry);
+    const dispatched: JournalEntry = {
+      ...entry,
+      attempt_count: entry.attempt_count + 1,
+      updated_at: this.#updatedAt(entry),
+    };
+    await this.#store(dispatched);
 
     const operation_id = entry.operation_id;
     try {
-      await this.#repository.append(contact);
+      await send();
     } catch (error) {
       if (error instanceof ContactRepositoryError && !error.outcomeUnknown) {
-        // A definite rejection: the append was not applied.
-        await this.#transition(entry, "FAILED");
+        // A definite rejection: the write was not applied.
+        await this.#transition(dispatched, "FAILED");
         return { ok: false, code: error.code, operation_id };
       }
-      // Ambiguous: reconcile now by reading; never send the append again.
-      const status = await this.#reconcile(entry);
+      // Ambiguous: reconcile now by reading; never send the write again.
+      const status = await this.#reconcile(dispatched);
       return status === "SUCCEEDED"
-        ? { ok: true, outcome: "CREATED", operation_id, contact }
+        ? null
         : { ok: false, code: "WRITE_UNRESOLVED", operation_id };
     }
-    await this.#transition(entry, "SUCCEEDED");
-    return { ok: true, outcome: "CREATED", operation_id, contact };
+    await this.#transition(dispatched, "SUCCEEDED");
+    return null;
   }
 
   /**
@@ -298,6 +447,65 @@ export class ContactWriteCoordinator {
       return { ok: false, code: "DUPLICATE_CONTACT", candidates };
     }
     return null;
+  }
+
+  /**
+   * Step 5 for an enhancement, on the contacts re-read here: the plan to
+   * write, or the result when nothing may be written. Writes nothing.
+   *
+   * 1. No contact has the target ID: `CONTACT_NOT_FOUND`.
+   * 2. The target's current `record_version` is not the one the client was
+   *    shown: `STALE_CONTACT`.
+   * 3. `planEnhancement` rejects the request against the current values.
+   * 4. The plan changes the email to one that other contacts have (trim and
+   *    lowercase only, as for an add): all of them, as `DUPLICATE_CONTACT`.
+   *    An email the plan leaves alone is not checked, so a contact that
+   *    already shares its email can still be enhanced.
+   */
+  async #checkEnhance(
+    input: EnhanceContactInput,
+    updatedAt: string,
+  ): Promise<
+    | { readonly ok: true; readonly plan: EnhancementPlan }
+    | Extract<EnhanceContactResult, { ok: false }>
+  > {
+    let contacts: Contact[];
+    try {
+      contacts = await this.#repository.findAll();
+    } catch (error) {
+      if (error instanceof ContactRepositoryError) {
+        return { ok: false, code: error.code };
+      }
+      throw error;
+    }
+
+    const current = contacts.find((c) => c.contact_id === input.contact_id);
+    if (current === undefined) {
+      return { ok: false, code: "CONTACT_NOT_FOUND" };
+    }
+    if (
+      (await generateRecordVersion(current)) !== input.expected_record_version
+    ) {
+      return { ok: false, code: "STALE_CONTACT" };
+    }
+    const planned = await planEnhancement(input, current, updatedAt);
+    if (!planned.ok) {
+      return planned;
+    }
+
+    const { contact, changed_fields } = planned.plan;
+    if (changed_fields.includes("email")) {
+      const matches = findEmailMatches(contacts, contact.email).filter(
+        (match) => match.contact_id !== contact.contact_id,
+      );
+      if (matches.length > 0) {
+        const candidates = await Promise.all(
+          matches.map((match) => buildDuplicateCandidate(match, contact)),
+        );
+        return { ok: false, code: "DUPLICATE_CONTACT", candidates };
+      }
+    }
+    return planned;
   }
 
   /**
