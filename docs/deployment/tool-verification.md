@@ -6,7 +6,7 @@
 
 All three MCP tools work on the deployed Worker, through MCP Inspector and Claude Code. All 21 checks passed. Searches, adds, duplicate detection and enhancements behaved as documented, requests without the correct token were rejected, and the deployed logs held no private values that the checks look for.
 
-**One open question:** the highest CPU time was 36 ms, with 26 contacts. Cloudflare documents 10 ms per HTTP request for the Free plan ([section 5](#5-limitations)).
+**CPU time:** the highest value was 36 ms, with 26 contacts. This is a measurement for a later performance review, not a blocker ([section 5](#5-limitations)).
 
 **Environment:** Windows 11, Node.js 23.11.0, MCP Inspector 2.20.0, Claude Code 2.1.353, Worker version `ad2b4fd4`. The owner ran the checks and posted the [sanitized output](https://github.com/ashishpadave/google-sheets-mcp/pull/61#issuecomment-7998120166). Nobody else handled the token.
 
@@ -58,7 +58,7 @@ The logs of the earlier run, and of the local failures in section 3, were search
 
 ## 5. Limitations
 
-- **CPU time may exceed the Free plan's limit.** The run reached 36 ms with 26 contacts, and no request was stopped for it. Cloudflare documents 10 ms per HTTP request on Workers Free. The logs cover both the Worker and its Durable Object, and the check did not record which of them used 36 ms, so it may not count against that limit. The account's plan was not checked, and larger worksheets were not measured. On the Free plan, requests could be refused with error 1102.
+- **CPU time is measured at a small scale only.** The run reached 36 ms with 26 contacts. The account is on the Workers Paid plan (confirmed by the owner), which allows 30 s per HTTP request by default. The logs cover both the Worker and its Durable Object, and the check did not record which of them used the 36 ms. Larger worksheets and load are unmeasured. This is left for a later performance and capacity review.
 - **One run, one client at a time.** Concurrent use and load were not tested on the deployed Worker.
 - **Claude Code did not write.** It did discovery and one search. All writes went through Inspector.
 - **Claude Desktop** was not tested against the deployed endpoint.
