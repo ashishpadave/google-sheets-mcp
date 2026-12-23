@@ -39,7 +39,7 @@ This runs [`test/live/search.live.ts`](../../test/live/search.live.ts) in worker
 
 Without a valid `.dev.vars`, it fails with a `ConfigurationError` that names the missing variables, never their values.
 
-`npm run test:live` also runs the live `add_contact` check, which needs the service account as **Editor** ([add_contact demo](add-contact-demo.md#2-live-google-sheets-check)). With **Viewer** access, run only the read check: `npm run test:live -- test/live/search.live.ts`.
+`npm run test:live` also runs the live `add_contact` and `enhance_contact` checks, which need the service account as **Editor** ([add_contact demo](add-contact-demo.md#2-live-google-sheets-check), [enhance_contact demo](enhance-contact-demo.md#2-live-google-sheets-check)). With **Viewer** access, run only the read check: `npm run test:live -- test/live/search.live.ts`.
 
 ## 4. MCP client demonstration
 
