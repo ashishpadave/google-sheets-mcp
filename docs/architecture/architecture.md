@@ -175,8 +175,8 @@ Behavior:
 1. Read the target contact from the configured worksheet.
 2. Confirm that the contact exists and its calculated SHA-256 `record_version` equals `expected_record_version`. This detects changes to editable cell values even if a manual spreadsheet edit leaves `updated_at` untouched.
 3. Validate that only permitted user-editable fields are requested.
-4. Apply fill-only changes and explicitly selected replacements.
-5. Reject a request with no effective changes.
+4. Apply fill-only changes and explicitly selected replacements. Reject the whole request, identifying the fields, if a fill target is populated with a different value (`FILL_TARGET_POPULATED`) or a replacement target is blank (`REPLACE_TARGET_BLANK`).
+5. Ignore requested values equal to the current value; reject a request with no effective changes (`NO_EFFECTIVE_CHANGES`).
 6. Update `updated_at` and return the resulting record and changed-field list.
 
 Steps 1–6 run inside the write coordinator's serialized critical section.

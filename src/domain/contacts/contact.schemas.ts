@@ -2,7 +2,7 @@
  * Zod schemas for contacts and contact operation input.
  *
  * Operation input schemas (`addContactInputSchema`,
- * `contactEnhancementFieldsSchema`) normalize first and then validate, so
+ * `contactEnhancementFieldsSchema`, `enhanceContactInputSchema`) normalize first and then validate, so
  * limits apply to the trimmed value. They reject unknown keys, which include
  * the server-managed `contact_id`, `created_at`, `updated_at` and the derived
  * `record_version`.
@@ -24,6 +24,7 @@ import type {
   Contact,
   ContactEnhancementFields,
   ContactFields,
+  EnhanceContactInput,
 } from "./contact.types";
 import {
   CONTACT_FIELD_LIMITS,
@@ -218,3 +219,58 @@ export const contactEnhancementFieldsSchema = z
     (fields) => Object.values(fields).some((value) => value !== undefined),
     "At least one contact field is required",
   ) satisfies z.ZodType<ContactEnhancementFields>;
+
+/**
+ * A `record_version` fingerprint as `generateRecordVersion` produces it: 64
+ * lowercase hexadecimal digits. The value is not trimmed or lowercased, so a
+ * parsed value is exactly the value supplied.
+ */
+export const recordVersionSchema = z
+  .string()
+  .regex(
+    /^[0-9a-f]{64}$/,
+    "Record version must be a SHA-256 digest of 64 lowercase hexadecimal digits",
+  );
+
+const FILL_OR_REPLACE_MESSAGE = "fill_fields or replace_fields is required";
+
+/**
+ * `enhance_contact` input (FR-08; architecture, section 5.3).
+ *
+ * - `confirm` must be `true`; `false` or an omitted value is rejected.
+ * - `contact_id` and `expected_record_version` must already be in canonical
+ *   form and are returned unchanged.
+ * - `fill_fields` and `replace_fields` use `contactEnhancementFieldsSchema`:
+ *   only the editable fields, normalized, non-blank and within limits.
+ *   Server-managed fields are unknown keys there and are rejected.
+ * - At least one of the two is required, and a field must not be in both:
+ *   the request is rejected rather than one collection taking precedence.
+ *
+ * Unknown top-level keys are rejected.
+ */
+export const enhanceContactInputSchema = z
+  .strictObject({
+    contact_id: contactIdSchema,
+    expected_record_version: recordVersionSchema,
+    fill_fields: contactEnhancementFieldsSchema.optional(),
+    replace_fields: contactEnhancementFieldsSchema.optional(),
+    confirm: z.literal(true, "Confirmation must be true"),
+  })
+  .refine(
+    (input) =>
+      input.fill_fields !== undefined || input.replace_fields !== undefined,
+    { message: FILL_OR_REPLACE_MESSAGE, path: ["fill_fields"] },
+  )
+  .superRefine((input, ctx) => {
+    const fill = input.fill_fields ?? {};
+    const replace = input.replace_fields ?? {};
+    for (const field of Object.keys(FIELD_RULES) as FieldName[]) {
+      if (fill[field] !== undefined && replace[field] !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          message: `${FIELD_RULES[field].label} must not be in both fill_fields and replace_fields`,
+          path: ["replace_fields", field],
+        });
+      }
+    }
+  }) satisfies z.ZodType<EnhanceContactInput>;

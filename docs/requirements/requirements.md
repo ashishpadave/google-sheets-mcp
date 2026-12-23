@@ -185,7 +185,7 @@ Proposed input:
 - `replace_fields`: explicit field/value pairs selected by the user to replace populated values.
 - `confirm`: must be true.
 
-The tool returns the updated record and the fields changed. It rejects stale previews, invalid fields and requests with no effective changes. A timed-out enhancement is reconciled by re-reading the contact, not by blindly repeating the write.
+The tool returns the updated record and the fields changed. It rejects stale previews, invalid fields and requests with no effective changes. A requested value equal to the current value is ignored when the request has other effective changes. The whole request is rejected, and the offending fields are identified, if `fill_fields` names a field populated with a different value or `replace_fields` names a blank field. A timed-out enhancement is reconciled by re-reading the contact, not by blindly repeating the write.
 
 ## 5. Out of scope
 

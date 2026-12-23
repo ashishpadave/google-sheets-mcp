@@ -45,6 +45,26 @@ export type ContactEnhancementFields = {
   [K in keyof ContactFields]?: string | undefined;
 };
 
+/**
+ * Validated `enhance_contact` input (FR-08). `fill_fields` and
+ * `replace_fields` each hold at least one field when present, at least one
+ * of them is present, and no field is in both. `contact_id` and
+ * `expected_record_version` are exactly as supplied: they are not
+ * transformed, so the coordinator compares the value the client was shown.
+ */
+export interface EnhanceContactInput {
+  /** Lowercase UUID of the contact to enhance. */
+  contact_id: string;
+  /** The `record_version` returned in the preview, 64 lowercase hex digits. */
+  expected_record_version: string;
+  /** Values to write only where the current field is blank. */
+  fill_fields?: ContactEnhancementFields | undefined;
+  /** Values explicitly selected to replace populated current values. */
+  replace_fields?: ContactEnhancementFields | undefined;
+  /** The client's explicit confirmation. Always `true`. */
+  confirm: true;
+}
+
 /** Server-managed or derived fields that operation input must not contain. */
 export const SERVER_MANAGED_FIELDS = [
   "contact_id",

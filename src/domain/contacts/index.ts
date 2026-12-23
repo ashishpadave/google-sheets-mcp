@@ -32,7 +32,9 @@ export {
   contactEnhancementFieldsSchema,
   contactIdSchema,
   contactSchema,
+  enhanceContactInputSchema,
   idempotencyKeySchema,
+  recordVersionSchema,
   utcTimestampSchema,
 } from "./contact.schemas";
 export {
@@ -40,6 +42,7 @@ export {
   type Contact,
   type ContactEnhancementFields,
   type ContactFields,
+  type EnhanceContactInput,
   SERVER_MANAGED_FIELDS,
 } from "./contact.types";
 export {
