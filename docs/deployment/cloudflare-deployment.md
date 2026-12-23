@@ -24,6 +24,7 @@ Limits as documented by Cloudflare on 2026-12-23 ([Workers](https://developers.c
 - **The Free plan may be too small for CPU time.** Signing the Google JWT and parsing a large worksheet (up to 5,000 contacts) both use CPU, and this has not been measured on Cloudflare. Check it in the deployed tests. Moving to a paid plan is the owner's decision.
 - Cloudflare applies its Browser Integrity Check to every `workers.dev` host. Clients that send a default library `User-Agent` (Cloudflare's example is Python `urllib`) can be refused with error 1010 before the Worker runs.
 - Cloudflare recommends a route or custom domain for production. `workers.dev` is the approved choice for this demonstration.
+- **The approved rate limit (60 requests per minute, burst 10) is not implemented.** Once deployed, `/mcp` is on the public internet with only the bearer token protecting it. The owner should accept this or schedule the limiter before the first deployment.
 
 ## 2. Reviewed configuration
 
