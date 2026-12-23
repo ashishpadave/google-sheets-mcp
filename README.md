@@ -530,6 +530,7 @@ test/                 Vitest tests, run in workerd (helpers/ holds test fixtures
                       holds the contact domain tests; sheets/ the adapter tests;
                       application/ and mcp/ the search and coordinator tests; coordinator/ the Durable Object tests; live/ the live
                       Sheets check, run only by npm run test:live)
+scripts/              Owner-run check of the deployed MCP tools
 docs/demo/            Synthetic demo spreadsheet seed and search demo guide
 biome.json            Biome formatting and lint configuration
 wrangler.jsonc        Wrangler configuration (workers.dev endpoint; write coordinator binding)
