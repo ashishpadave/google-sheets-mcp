@@ -15,12 +15,20 @@ import {
   ContactRepositoryError,
   type ContactRepositoryErrorCode,
 } from "../application/contacts/contact-repository";
+import type {
+  ContactFieldName,
+  EnhancementPlanRejectionCode,
+} from "../application/contacts/enhance-contact";
 import type { WriteErrorCode } from "../application/writes/write-coordinator";
 import { ConfigurationError } from "../config/config";
 
 /** Safe tool error codes (architecture, section 10). */
 export type ToolErrorCode =
-  ContactRepositoryErrorCode | WriteErrorCode | "IDEMPOTENCY_CONFLICT";
+  | ContactRepositoryErrorCode
+  | WriteErrorCode
+  | EnhancementPlanRejectionCode
+  | "IDEMPOTENCY_CONFLICT"
+  | "STALE_CONTACT";
 
 export interface ToolError {
   readonly code: ToolErrorCode;
@@ -29,6 +37,11 @@ export interface ToolError {
   readonly operation_id?: string;
   /** For `IDEMPOTENCY_CONFLICT`: the contact the key derives. */
   readonly contact_id?: string;
+  /**
+   * For `FILL_TARGET_POPULATED` and `REPLACE_TARGET_BLANK`: the names of the
+   * offending fields, never their values.
+   */
+  readonly fields?: readonly ContactFieldName[];
 }
 
 const CONFIGURATION_MESSAGE =
@@ -70,18 +83,27 @@ const WRITE_MESSAGES: Record<ToolErrorCode, string> = {
   IDEMPOTENCY_CONFLICT:
     "A contact with different values was already added with this idempotency key. Nothing was written. Use a new idempotency key for a different contact.",
   WRITE_UNRESOLVED:
-    "The outcome of a write could not be established, or an earlier unresolved write is blocking writes. Writes are blocked until an operator resolves it. Do not retry this add with a new idempotency key.",
+    "The outcome of a write could not be established, or an earlier unresolved write is blocking writes. Writes are blocked until an operator resolves it. Do not submit this write again as a new operation.",
+  STALE_CONTACT:
+    "The contact has changed since the preview. Nothing was written. Obtain a fresh preview and the user's approval of the changes before trying again.",
+  FILL_TARGET_POPULATED:
+    "fill_fields names fields that already have a different value. Nothing was written. Use replace_fields only for fields the user explicitly chose to replace.",
+  REPLACE_TARGET_BLANK:
+    "replace_fields names fields that are blank. Nothing was written. Use fill_fields for blank fields.",
+  NO_EFFECTIVE_CHANGES:
+    "Every requested value already equals the contact's current value. Nothing was written.",
 };
 
 /**
  * The tool result for a write that failed with `code`, after logging it.
- * `details` holds server identifiers only (`operation_id`, `contact_id`),
- * never contact values; the operation ID is also logged for correlation.
+ * `details` holds server identifiers (`operation_id`, `contact_id`) and
+ * field names only, never contact values; the operation ID is also logged
+ * for correlation.
  */
 export function writeErrorResult(
   tool: string,
   code: ToolErrorCode,
-  details: { readonly operation_id?: string; readonly contact_id?: string },
+  details: Omit<ToolError, "code" | "message">,
 ): CallToolResult {
   console.error(
     JSON.stringify({

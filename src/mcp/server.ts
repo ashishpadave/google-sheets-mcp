@@ -9,10 +9,9 @@
  */
 import { McpServer } from "@modelcontextprotocol/server";
 import type { ContactRepository } from "../application/contacts/contact-repository";
-import {
-  type ContactWriter,
-  registerAddContactTool,
-} from "./tools/add-contact";
+import type { ContactWriter } from "./contact-writer";
+import { registerAddContactTool } from "./tools/add-contact";
+import { registerEnhanceContactTool } from "./tools/enhance-contact";
 import { registerSearchContactsTool } from "./tools/search-contacts";
 
 export const SERVER_INFO = {
@@ -40,5 +39,6 @@ export function createMcpServer(
   const server = new McpServer(SERVER_INFO);
   registerSearchContactsTool(server, dependencies.contactRepository);
   registerAddContactTool(server, dependencies.contactWriter);
+  registerEnhanceContactTool(server, dependencies.contactWriter);
   return server;
 }

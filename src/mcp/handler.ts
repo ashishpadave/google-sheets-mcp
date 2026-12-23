@@ -20,8 +20,8 @@
  * Writes are forwarded to the single write coordinator Durable Object
  * (ADR-004), addressed by the configured spreadsheet and worksheet
  * (`getWriteCoordinator`). The Worker never writes to the sheet itself:
- * `search_contacts` reads through the repository, `add_contact` calls the
- * coordinator.
+ * `search_contacts` reads through the repository, `add_contact` and
+ * `enhance_contact` call the coordinator.
  *
  * The handler performs no authentication. Bearer-token authentication, origin
  * checks and rate limiting are added in front of it by later issues.
@@ -31,8 +31,8 @@ import { type AppConfig, getConfig } from "../config/config";
 import { getWriteCoordinator } from "../coordinator/identity";
 import type { WriteCoordinator } from "../coordinator/write-coordinator-object";
 import { getIsolateContactRepository } from "../sheets/google-sheets-contact-repository";
+import type { ContactWriter } from "./contact-writer";
 import { createMcpServer, type McpServerDependencies } from "./server";
-import type { ContactWriter } from "./tools/add-contact";
 
 /** Maximum MCP request body: 32 KiB (operational limits, section 3). */
 export const MAX_REQUEST_BODY_BYTES = 32 * 1024;
@@ -48,9 +48,10 @@ export function createMcpRequestHandler(
 }
 
 /**
- * A contact writer that forwards each add, unchanged, to the coordinator
+ * A contact writer that forwards each request, unchanged, to the coordinator
  * object for `config`'s spreadsheet and worksheet. The object validates the
- * request again and returns a plain result (`AddContactResult`).
+ * request again and returns a plain result (`AddContactResult` or
+ * `EnhanceContactResult`).
  */
 export function durableObjectContactWriter(
   namespace: DurableObjectNamespace<WriteCoordinator>,
@@ -59,6 +60,7 @@ export function durableObjectContactWriter(
   const stub = getWriteCoordinator(namespace, config);
   return {
     addContact: (input) => stub.addContact(input),
+    enhanceContact: (input) => stub.enhanceContact(input),
   };
 }
 

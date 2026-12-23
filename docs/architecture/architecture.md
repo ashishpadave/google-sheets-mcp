@@ -295,6 +295,7 @@ Map internal failures to stable, safe categories:
 - `CONTACT_NOT_FOUND`
 - `DUPLICATE_CONTACT` (a business result with candidate details, not an unexpected server failure)
 - `STALE_CONTACT`
+- `FILL_TARGET_POPULATED`, `REPLACE_TARGET_BLANK` (with the field names only) and `NO_EFFECTIVE_CHANGES` (section 5.3)
 - `IDEMPOTENCY_CONFLICT`
 - `WRITE_UNRESOLVED` (a write outcome could not be established, or an earlier unresolved write is blocking new writes; blocks all writes until an operator resolves it; see ADR-004)
 - `UPSTREAM_RATE_LIMITED`
