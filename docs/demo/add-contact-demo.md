@@ -59,7 +59,7 @@ These sit alongside the existing unit and failure-injection tests in `test/appli
 npm run test:live -- test/live/add-contact.live.ts
 ```
 
-`npm run test:live` with no argument runs this and the read-only search check together.
+`npm run test:live` with no argument runs this, the read-only search check and the [enhance_contact check](enhance-contact-demo.md#2-live-google-sheets-check) together.
 
 ### What it does
 
