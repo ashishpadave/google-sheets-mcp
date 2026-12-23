@@ -177,13 +177,16 @@ Behavior:
 3. Validate that only permitted user-editable fields are requested.
 4. Apply fill-only changes and explicitly selected replacements. Reject the whole request, identifying the fields, if a fill target is populated with a different value (`FILL_TARGET_POPULATED`) or a replacement target is blank (`REPLACE_TARGET_BLANK`).
 5. Ignore requested values equal to the current value; reject a request with no effective changes (`NO_EFFECTIVE_CHANGES`).
-6. Update `updated_at` and return the resulting record and changed-field list.
+6. If the email changes, reject the request with `DUPLICATE_CONTACT` and the matching contacts when a different contact already has the new email (normalized comparison, as for `add_contact`). An unchanged email is not checked.
+7. Update `updated_at` and return the resulting record and changed-field list.
 
-Steps 1–6 run inside the write coordinator's serialized critical section.
+A missing target is `CONTACT_NOT_FOUND` and a fingerprint mismatch is `STALE_CONTACT`. No rejection in steps 1–6 changes the sheet or creates a journal entry.
+
+Steps 1–7 run inside the write coordinator's serialized critical section.
 
 The MCP client must present the exact proposed changes and obtain user approval before invoking this tool. The server cannot independently prove that a human clicked or spoke an approval. The confirmation flag is an explicit protocol-level guard, not cryptographic proof of consent.
 
-Google Sheets does not provide row-level compare-and-swap. A read/check/write sequence can race with an external editor. The write coordinator serializes this server's own writes but does not eliminate external-edit races. This limitation must be documented in the demo. Do not claim strict optimistic concurrency guarantees.
+Google Sheets does not provide row-level compare-and-swap. A read/check/write sequence can race with an external editor. The write coordinator serializes this server's own writes but does not eliminate external-edit races. The update writes the whole row (`contact_id` and `created_at` unchanged), so an external edit to the row between the fingerprint check and the update is overwritten, and rows moved in that window can misdirect it. This limitation must be documented in the demo. Do not claim strict optimistic concurrency guarantees.
 
 After an enhancement timeout, do not blindly repeat the write. Re-read the contact and reconcile whether the intended values were applied. If the outcome remains ambiguous, the coordinator records the operation as unresolved, returns a safe error requiring review, and requires a fresh preview (ADR-004).
 

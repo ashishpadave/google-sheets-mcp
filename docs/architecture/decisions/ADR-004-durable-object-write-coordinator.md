@@ -34,7 +34,8 @@ The Durable Object executes writes one at a time through an explicit queue or mu
 The Durable Object keeps a small journal in its own durable storage. One entry per write operation records:
 - operation ID, operation type and status;
 - `contact_id` and, for adds, the idempotency key;
-- a SHA-256 hash of the normalized request payload, and for enhancements the expected post-write record fingerprint;
+- a payload hash: SHA-256 of the canonical serialization of the complete contact exactly as the operation writes it (all eight worksheet columns, including server-set values), the same for adds and enhancements. For an enhancement it is an audit value only;
+- for enhancements, the expected post-write record fingerprint, which reconciliation uses;
 - timestamps and an attempt count;
 - reconciliation observations recorded for the operator, and, once an operator resolves the entry, the [resolution record](#resolution-record).
 

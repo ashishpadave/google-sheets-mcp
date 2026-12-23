@@ -50,6 +50,7 @@ These criteria define observable outcomes for the approved initial release and a
 - [ ] If the user declines, no enhancement tool call is made and the record remains unchanged.
 - [ ] The enhancement tool requires `confirm: true`.
 - [ ] Enhancement fills blank fields by default and does not overwrite populated values unless the user explicitly selected those fields for replacement.
+- [ ] An enhancement that would set an email already held by a different contact is rejected without changing the spreadsheet.
 - [ ] Server-managed fields cannot be changed by the caller.
 - [ ] A successful enhancement updates `updated_at` and returns the changed fields.
 - [ ] If the record changed after the preview, the stale enhancement request is rejected using the SHA-256 `record_version` fingerprint and a fresh preview is required, including when a manual edit did not update `updated_at`.

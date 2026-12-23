@@ -18,9 +18,10 @@ import { DurableObject } from "cloudflare:workers";
 import {
   type AddContactResult,
   ContactWriteCoordinator,
+  type EnhanceContactResult,
 } from "../application/writes/write-coordinator";
 import { ConfigurationError, getConfig } from "../config/config";
-import type { AddContactInput } from "../domain/contacts";
+import type { AddContactInput, EnhanceContactInput } from "../domain/contacts";
 import { getIsolateContactRepository } from "../sheets/google-sheets-contact-repository";
 import { DurableObjectJournalStore } from "./journal-store";
 
@@ -33,9 +34,36 @@ export class WriteCoordinator extends DurableObject<Env> {
    * `ContactWriteCoordinator.add`.
    */
   async addContact(request: AddContactInput): Promise<AddContactResult> {
-    let coordinator: ContactWriteCoordinator;
+    const coordinator = this.#getCoordinator();
+    return coordinator instanceof ContactWriteCoordinator
+      ? coordinator.add(request)
+      : coordinator;
+  }
+
+  /**
+   * Enhances one existing contact: the freshness check, the change plan,
+   * the duplicate-email check and the journaled update, in one critical
+   * section. See `ContactWriteCoordinator.enhance`.
+   */
+  async enhanceContact(
+    request: EnhanceContactInput,
+  ): Promise<EnhanceContactResult> {
+    const coordinator = this.#getCoordinator();
+    return coordinator instanceof ContactWriteCoordinator
+      ? coordinator.enhance(request)
+      : coordinator;
+  }
+
+  /** The object's one coordinator, or the result when it cannot be created. */
+  #getCoordinator():
+    | ContactWriteCoordinator
+    | { ok: false; code: "CONFIGURATION_ERROR" | "INTERNAL_ERROR" } {
     try {
-      coordinator = this.#getCoordinator();
+      this.#coordinator ??= new ContactWriteCoordinator({
+        journal: new DurableObjectJournalStore(this.ctx.storage),
+        repository: getIsolateContactRepository(getConfig(this.env)),
+      });
+      return this.#coordinator;
     } catch (error) {
       return {
         ok: false,
@@ -45,14 +73,5 @@ export class WriteCoordinator extends DurableObject<Env> {
             : "INTERNAL_ERROR",
       };
     }
-    return coordinator.add(request);
-  }
-
-  #getCoordinator(): ContactWriteCoordinator {
-    this.#coordinator ??= new ContactWriteCoordinator({
-      journal: new DurableObjectJournalStore(this.ctx.storage),
-      repository: getIsolateContactRepository(getConfig(this.env)),
-    });
-    return this.#coordinator;
   }
 }
