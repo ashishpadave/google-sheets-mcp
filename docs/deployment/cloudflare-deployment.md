@@ -160,7 +160,7 @@ npx wrangler rollback <version-id>
 ## 8. Known limitations
 
 - **Journal persistence is verified on a separate test Worker, not on this one.** The journal and its write block survived an interrupted write, a redeployment and an idle period there ([results](journal-persistence-verification.md)). For this Worker's own namespace, that is inferred. `wrangler deploy` without `--var` kept the variables on the test Worker, but has not been run on this one.
-- **The MCP tools are not yet verified as a whole on the deployed endpoint.** That is [#55](https://github.com/ashishpadave/google-sheets-mcp/issues/55).
+- **The MCP tools are not yet verified as a whole on the deployed endpoint.** That is [#55](https://github.com/ashishpadave/google-sheets-mcp/issues/55), in progress ([results so far](tool-verification.md)).
 - **CPU time with a large worksheet is unmeasured** (section 1).
 - **Plain HTTP is also answered.** `http://` requests to the `workers.dev` address are served, not redirected. Always configure clients with the `https://` URL, or the bearer token travels unencrypted.
 - **An unresolved write blocks all writes**, and no tool exists yet to resolve one.

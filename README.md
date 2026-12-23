@@ -464,7 +464,7 @@ Absence is never evidence of failure. A failed read is not the same as insuffici
 
 **Retention** (owner-approved on PR #38). Only automatic `SUCCEEDED` and `FAILED` entries (no operator resolution) are pruned, once their `updated_at` is at least 30 days old (`JOURNAL_RETENTION_MS`). `PENDING`, `UNRESOLVED` and operator-resolved entries are never pruned, whatever their age. Pruning runs inside the write critical section, only after the `UNRESOLVED` check and `PENDING` reconciliation have let the write proceed, and before the new `PENDING` entry is stored. A blocked write prunes nothing, and there is no alarm or background job. Each write makes one `storage.delete` of at most 128 eligible keys, oldest first (`JOURNAL_PRUNE_BATCH_LIMIT`, the limit Cloudflare documents for one call), followed by `sync()`. An unreadable entry still blocks writes and is never deleted. Add idempotency does not depend on the journal.
 
-**Not yet verified.** Cloudflare's guarantees for Durable Object storage across eviction and redeployment can only be confirmed in a deployed test (ADR-004). Local tests cover eviction and abort in `workerd`.
+**Verified on Cloudflare, with limits.** On a separate test Worker, an interrupted add stayed in the journal, was not sent again, and blocked all writes. The block was observed to survive a redeployment and an idle period ([results](docs/deployment/journal-persistence-verification.md)). Two things are inferred, not directly verified: that the journal persists in the demonstration Worker's own namespace, and that the object was evicted while idle. Local tests cover eviction and abort in `workerd`.
 
 ### Test and check
 
@@ -542,7 +542,7 @@ Transport (`http/`, `mcp/handler.ts`) is kept apart from MCP server definition (
 
 **Deployed** to Cloudflare's native `workers.dev` endpoint, `https://google-sheets-crm-mcp.ashishpadave.workers.dev/mcp`, as a demonstration with synthetic contacts. Every MCP request needs the bearer token. Running `wrangler deploy` with a logged-in account publishes a new version, so do not run it without the owner's approval. There is deliberately no deploy script.
 
-`npm run deploy:check` bundles the Worker and validates the configuration without uploading anything or needing an account. The [Cloudflare deployment guide](docs/deployment/cloudflare-deployment.md) covers prerequisites, variables and secrets, redeploying without losing the write journal, rollback and known limitations.
+`npm run deploy:check` bundles the Worker and validates the configuration without uploading anything or needing an account. The [Cloudflare deployment guide](docs/deployment/cloudflare-deployment.md) covers prerequisites, variables and secrets, redeploying without losing the write journal, rollback and known limitations. To connect a client, see [client setup](docs/deployment/client-setup.md).
 
 ## Documentation
 
@@ -557,6 +557,9 @@ Transport (`http/`, `mcp/handler.ts`) is kept apart from MCP server definition (
 - [add_contact demo](docs/demo/add-contact-demo.md): reliability tests, live add check on an isolated worksheet, MCP Inspector walkthrough, and the guarantees and limits of unresolved writes
 - [enhance_contact demo](docs/demo/enhance-contact-demo.md): reliability tests, live enhancement check, MCP Inspector walkthrough, and the external-editor race
 - [Cloudflare deployment guide](docs/deployment/cloudflare-deployment.md): prerequisites, variables and secrets, validation, deployment steps and rollback
+- [Client setup for the deployed endpoint](docs/deployment/client-setup.md): MCP Inspector, Claude Code and Claude Desktop, without exposing the token
+- [Deployed journal persistence results](docs/deployment/journal-persistence-verification.md): what was observed on Cloudflare and what is inferred
+- [Deployed tool verification](docs/deployment/tool-verification.md): results for the MCP tools on the deployed endpoint
 - [GitHub workflow](docs/development/github-workflow.md): how issues, branches, pull requests, review and merge approval fit together, and the issue and PR templates
 
 ## Status and next steps
@@ -575,9 +578,9 @@ The `enhance_contact` MCP tool ([#44](https://github.com/ashishpadave/google-she
 
 Bearer-token authentication ([#48](https://github.com/ashishpadave/google-sheets-mcp/issues/48)) protects the MCP endpoint and all three tools.
 
-Milestone 4.1 has started. The Cloudflare deployment configuration is prepared and validated locally ([#52](https://github.com/ashishpadave/google-sheets-mcp/issues/52)). The Worker is deployed with synthetic data on a dedicated worksheet ([#53](https://github.com/ashishpadave/google-sheets-mcp/issues/53)).
+Milestone 4.1 has started. The Cloudflare deployment configuration is prepared and validated locally ([#52](https://github.com/ashishpadave/google-sheets-mcp/issues/52)). The Worker is deployed with synthetic data on a dedicated worksheet ([#53](https://github.com/ashishpadave/google-sheets-mcp/issues/53)). Journal persistence was verified on a separate test Worker; for the demonstration Worker's own namespace it is inferred ([results](docs/deployment/journal-persistence-verification.md)).
 
-Next: the deployed persistence test ([#54](https://github.com/ashishpadave/google-sheets-mcp/issues/54)), the deployed check of all MCP tools ([#55](https://github.com/ashishpadave/google-sheets-mcp/issues/55)) and the operator resolution mechanism, each in its own issue, built on this foundation.
+Next: the deployed check of all MCP tools ([#55](https://github.com/ashishpadave/google-sheets-mcp/issues/55)) and the operator resolution mechanism, each in its own issue, built on this foundation.
 
 ## Licence
 
