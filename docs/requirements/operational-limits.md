@@ -3,6 +3,7 @@
 - **Status:** Approved — MVP 0.1
 - **Related:** [Requirements](requirements.md), [Architecture](../architecture/architecture.md)
 - **Revised:** 2026-12-22. Rate-limiting scope and deployment limits aligned with [ADR-004](../architecture/decisions/ADR-004-durable-object-write-coordinator.md) and [ADR-005](../architecture/decisions/ADR-005-typescript-cloudflare-workers.md). Numeric limits are unchanged.
+- **Revised:** 2026-12-23. JSON-RPC batches are refused ([owner decision on PR #58](https://github.com/ashishpadave/google-sheets-mcp/pull/58#issuecomment-7989467847)). Numeric limits are unchanged.
 
 These defaults make the approved MVP implementable and testable. They are intentionally conservative for a small contact register backed by Google Sheets. They are not production-scale capacity claims.
 
@@ -38,6 +39,7 @@ This is a bounded small-CRM demonstration. A larger dataset or more demanding qu
 
 - Maximum HTTP request body: **32 KiB**.
 - Per-tool invocation rate limit: **60 requests per minute**, with a burst capacity of **10**, per Workers isolate and bearer token.
+- JSON-RPC batch requests (a top-level JSON array) are rejected with HTTP 400, however many messages they hold, and none of their messages is executed. Each accepted request therefore makes at most one tool call.
 - Reject requests exceeding limits with a safe, structured error and appropriate HTTP status where the transport permits.
 - Do not include request bodies, tokens or contact data in rate-limit logs.
 

@@ -72,7 +72,7 @@ flowchart TB
 | Component | Responsibility |
 |---|---|
 | Streamable HTTP transport | Stateless MCP protocol handling over HTTP; no session Durable Object |
-| Authentication and request limits | Validate bearer token, body size and the approximate per-isolate rate limit before MCP tool execution |
+| Authentication and request limits | Validate bearer token, body size and the approximate per-isolate rate limit, and refuse JSON-RPC batches, before MCP tool execution |
 | Tool registry | Register exactly the three supported tools |
 | Zod schemas | Validate and constrain every tool input |
 | Contact application service | Implement search, add, duplicate and enhancement rules |
@@ -289,6 +289,8 @@ The credential format is one secret, `GOOGLE_SERVICE_ACCOUNT_JSON`, holding the 
 Map internal failures to stable, safe categories:
 - `VALIDATION_ERROR`
 - `UNAUTHENTICATED`
+- `RATE_LIMITED` (this server's own request limit, answered with HTTP 429; Google's quota is `UPSTREAM_RATE_LIMITED`)
+- `BATCH_NOT_SUPPORTED` (a JSON-RPC batch, refused with HTTP 400 before any message runs)
 - `CONFIGURATION_ERROR`
 - `SHEET_NOT_FOUND`
 - `SHEET_SCHEMA_MISMATCH`
@@ -343,7 +345,7 @@ No unit test should require Google credentials or a live LLM API.
 - Google's documented maximum Sheets API processing time (180 seconds when the spike evidence was gathered) is an operational limit to be reverified during implementation, not an architectural guarantee. Waiting for it does not establish that an ambiguous write failed.
 - Changing the coordinator's class, namespace or naming scheme would orphan the journal. Such changes require an explicit, verified migration plan.
 - The architecture reduces consistency risks but cannot eliminate them. It makes no transactional guarantee.
-- Rate limiting is approximate and per Workers isolate. It is not a global limit, and it is a demonstration safeguard, not a production abuse-prevention mechanism. No Durable Object call is added for rate limiting.
+- Rate limiting is approximate and per Workers isolate. It is not a global limit, and it is a demonstration safeguard, not a production abuse-prevention mechanism. No Durable Object call is added for rate limiting. It is a token bucket per bearer token, counting HTTP requests after authentication. JSON-RPC batches are refused, so a request makes at most one tool call. The exact rules are in the [README](../../README.md#rate-limit).
 - Phone-only duplicate detection is deferred.
 - One bearer token does not provide individual user identity or multi-tenant authorization.
 - Search reads a bounded worksheet range and is intended for a small contact register, not a large CRM dataset.

@@ -8,6 +8,7 @@ import devVarsExample from "../.dev.vars.example?raw";
 import { ContactWriteCoordinator } from "../src/application/writes/write-coordinator";
 import { getMcpBearerToken } from "../src/config/config";
 import { generateRecordVersion } from "../src/domain/contacts";
+import { mcpRateLimiter } from "../src/http/rate-limit";
 import { handleRequest } from "../src/http/router";
 import { MemoryJournalStore, ScriptedRepository } from "./helpers/coordinator";
 import {
@@ -51,6 +52,7 @@ let googleFetch: ReturnType<typeof vi.fn>;
 let getByName: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  mcpRateLimiter.reset();
   consoleSpies = CONSOLE.map((method) =>
     vi.spyOn(console, method).mockImplementation(() => undefined),
   );
