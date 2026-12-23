@@ -159,7 +159,7 @@ npx wrangler rollback <version-id>
 
 ## 8. Known limitations
 
-- **Journal persistence is unverified on Cloudflare.** Whether the journal survives eviction and redeployment is checked in [#54](https://github.com/ashishpadave/google-sheets-mcp/issues/54). `wrangler deploy` without `--var` has not been run yet either.
+- **Journal persistence is unverified on Cloudflare.** The deployed test for eviction and redeployment ([#54](https://github.com/ashishpadave/google-sheets-mcp/issues/54)) is blocked on an owner decision: see [the findings and test design](journal-persistence-verification.md). `wrangler deploy` without `--var` has not been run yet either.
 - **The MCP tools are not yet verified as a whole on the deployed endpoint.** That is [#55](https://github.com/ashishpadave/google-sheets-mcp/issues/55).
 - **CPU time with a large worksheet is unmeasured** (section 1).
 - **Plain HTTP is also answered.** `http://` requests to the `workers.dev` address are served, not redirected. Always configure clients with the `https://` URL, or the bearer token travels unencrypted.
