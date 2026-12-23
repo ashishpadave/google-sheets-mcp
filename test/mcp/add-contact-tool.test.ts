@@ -22,10 +22,9 @@ import {
   createMcpRequestHandler,
   durableObjectContactWriter,
 } from "../../src/mcp/handler";
-import {
-  ADD_CONTACT_TOOL,
-  type ContactWriter,
-} from "../../src/mcp/tools/add-contact";
+import type { ContactWriter } from "../../src/mcp/contact-writer";
+import { ADD_CONTACT_TOOL } from "../../src/mcp/tools/add-contact";
+import { ENHANCE_CONTACT_TOOL } from "../../src/mcp/tools/enhance-contact";
 import { SEARCH_CONTACTS_TOOL } from "../../src/mcp/tools/search-contacts";
 import { GoogleSheetsContactRepository } from "../../src/sheets/google-sheets-contact-repository";
 import "../../src/index";
@@ -88,12 +87,15 @@ function readOnlyRepository(): ContactRepository {
   };
 }
 
+/** The part of the writer `add_contact` may use. */
+type AddWriter = Pick<ContactWriter, "addContact">;
+
 /** The real coordinator logic over an in-memory journal and sheet. */
 interface Harness {
   readonly repository: ScriptedRepository;
   readonly journal: MemoryJournalStore;
   readonly coordinator: ContactWriteCoordinator;
-  readonly writer: ContactWriter & { addContact: ReturnType<typeof vi.fn> };
+  readonly writer: AddWriter & { addContact: ReturnType<typeof vi.fn> };
 }
 
 function harness(): Harness {
@@ -107,13 +109,18 @@ function harness(): Harness {
 }
 
 async function connect(
-  writer: () => ContactWriter,
+  writer: () => AddWriter,
   era: Era = "modern",
   repository: ContactRepository = readOnlyRepository(),
 ): Promise<Client> {
   const handle = createMcpRequestHandler({
     contactRepository: () => repository,
-    contactWriter: writer,
+    contactWriter: () => ({
+      ...writer(),
+      enhanceContact: async () => {
+        throw new Error("add_contact must not enhance");
+      },
+    }),
   });
   return connectTo((input, init) => handle(new Request(input, init)), era);
 }
@@ -238,11 +245,12 @@ describe.each(ERAS)("add_contact discovery (%s)", (era) => {
     );
   });
 
-  it("is listed alongside search_contacts", async () => {
+  it("is listed alongside the other CRM tools", async () => {
     const client = await connect(() => harness().writer, era);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       ADD_CONTACT_TOOL,
+      ENHANCE_CONTACT_TOOL,
       SEARCH_CONTACTS_TOOL,
     ]);
   });

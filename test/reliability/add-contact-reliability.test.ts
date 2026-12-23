@@ -863,7 +863,12 @@ describe("search_contacts while writes are blocked", () => {
     env.state.appendModes = ["timeout-not-applied"];
     const handle = createMcpRequestHandler({
       contactRepository: () => env.repository,
-      contactWriter: () => ({ addContact: (input) => env.add(input) }),
+      contactWriter: () => ({
+        addContact: (input) => env.add(input),
+        enhanceContact: async () => {
+          throw new Error("not used by these tests");
+        },
+      }),
     });
     const client = new Client({ name: "reliability-test", version: "0.0.0" });
     await client.connect(

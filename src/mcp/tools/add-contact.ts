@@ -14,23 +14,14 @@ import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { AddContactResult } from "../../application/writes/write-coordinator";
 import {
-  type AddContactInput,
   addContactInputSchema,
   CONTACT_FIELD_LIMITS,
   contactSchema,
 } from "../../domain/contacts";
+import type { ContactWriter } from "../contact-writer";
 import { toolErrorResult, writeErrorResult } from "../tool-errors";
 
 export const ADD_CONTACT_TOOL = "add_contact";
-
-/**
- * The write coordinator, as the tool sees it. In production this forwards
- * to the Durable Object (`../handler.ts`); tests may supply any
- * implementation of the same contract.
- */
-export interface ContactWriter {
-  addContact(input: AddContactInput): Promise<AddContactResult>;
-}
 
 const { name, email, phone, company, notes } = CONTACT_FIELD_LIMITS;
 
@@ -55,7 +46,8 @@ const fieldComparisonSchema = z
   })
   .strict();
 
-const duplicateCandidateSchema = z
+/** A matching contact with its comparison, also used by `enhance_contact`. */
+export const duplicateCandidateSchema = z
   .object({
     contact: contactSchema,
     record_version: z.string(),
@@ -109,7 +101,7 @@ export type AddContactOutput = z.infer<typeof addContactOutputSchema>;
  */
 export function registerAddContactTool(
   server: McpServer,
-  writer: () => ContactWriter,
+  writer: () => Pick<ContactWriter, "addContact">,
 ): void {
   server.registerTool(
     ADD_CONTACT_TOOL,
