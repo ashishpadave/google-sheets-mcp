@@ -4,9 +4,9 @@ How to reproduce the `search_contacts` evidence for [issue #30](https://github.c
 
 | Evidence | Command | Needs credentials or network |
 |---|---|---|
-| Automated tests | `npm test` (also part of `npm run check`) | No. Configuration bindings are blanked and outbound `fetch` is refused, even if `.dev.vars` exists |
+| Automated tests | `npm test` (also part of `npm run check`) | No. Local configuration is overridden and outbound `fetch` is refused, even if `.dev.vars` exists |
 | Live Google Sheets check | `npm run test:live` | Yes: `.dev.vars` and the dedicated synthetic spreadsheet |
-| MCP client demonstration | `npm run dev` + MCP Inspector CLI | Yes, for search results; discovery works without |
+| MCP client demonstration | `npm run dev` + MCP Inspector CLI | Yes, for search results; discovery needs only `MCP_BEARER_TOKEN` |
 | MCP host demonstration | `npm run dev` + Claude Desktop through `mcp-remote` | Yes, as for the MCP client demonstration. The first run also downloads `mcp-remote` from npm |
 
 Use synthetic data only. Never point this at a spreadsheet holding real people's details.
@@ -43,34 +43,41 @@ Without a valid `.dev.vars`, it fails with a `ConfigurationError` that names the
 
 ## 4. MCP client demonstration
 
-Start the Worker on localhost only. The endpoint has no authentication yet, so do not expose it beyond localhost:
+Start the Worker on localhost only. Every request needs the [bearer token](../../README.md#endpoint-authentication) from `.dev.vars`:
 
 ```sh
 npm run dev -- --ip 127.0.0.1 --port 8787
 ```
 
-In another terminal, use [MCP Inspector](https://github.com/modelcontextprotocol/inspector)'s CLI mode (version 2.20.0 was used for the recorded evidence):
+In another terminal (Git Bash), use [MCP Inspector](https://github.com/modelcontextprotocol/inspector)'s CLI mode (version 2.20.0 was used for the recorded evidence):
 
 ```sh
-INSPECT="npx -y @modelcontextprotocol/inspector@2.20.0 --cli http://127.0.0.1:8787/mcp --transport http"
+read -rs MCP_TOKEN   # paste the MCP_BEARER_TOKEN value from .dev.vars, then press Enter
+inspect() {
+  npx -y @modelcontextprotocol/inspector@2.20.0 --cli http://127.0.0.1:8787/mcp --transport http \
+    --header "Authorization: Bearer $MCP_TOKEN" "$@"
+}
+
+# Without the token: 401
+curl -s -i -X POST http://127.0.0.1:8787/mcp
 
 # Tool discovery
-$INSPECT --method tools/list
+inspect --method tools/list
 
 # Search by name, ignoring case
-$INSPECT --method tools/call --tool-name search_contacts --tool-arg query=lindqvist
+inspect --method tools/call --tool-name search_contacts --tool-arg query=lindqvist
 
 # Result limiting
-$INSPECT --method tools/call --tool-name search_contacts --tool-arg "query=synthetic demo" --tool-arg limit=3
+inspect --method tools/call --tool-name search_contacts --tool-arg "query=synthetic demo" --tool-arg limit=3
 
 # No match: a valid empty result
-$INSPECT --method tools/call --tool-name search_contacts --tool-arg query=no-such-contact-xyz
+inspect --method tools/call --tool-name search_contacts --tool-arg query=no-such-contact-xyz
 
 # Invalid input: limit above 100
-$INSPECT --method tools/call --tool-name search_contacts --tool-arg query=a --tool-arg limit=101
+inspect --method tools/call --tool-name search_contacts --tool-arg query=a --tool-arg limit=101
 ```
 
-To explore interactively instead, run `npx @modelcontextprotocol/inspector@2.20.0`, choose **Streamable HTTP** and connect to `http://127.0.0.1:8787/mcp`.
+To explore interactively instead, run `npx @modelcontextprotocol/inspector@2.20.0`, choose **Streamable HTTP**, add the header `Authorization` with the value `Bearer <token>` and connect to `http://127.0.0.1:8787/mcp`.
 
 ### Expected results
 
@@ -118,7 +125,7 @@ Claude Desktop starts `mcp-remote` through `npx`. The bridge forwards each MCP m
 
 ### Step 1: Start the Worker on localhost only
 
-**Endpoint authentication is not implemented.** Anyone who can reach the port can search the spreadsheet. Bind the Worker to `127.0.0.1`, and do not expose it publicly through a tunnel, port forwarding, `--ip 0.0.0.0` or a deployment.
+The bearer token gives access to all three tools, including the writes. Bind the Worker to `127.0.0.1`, and do not expose it publicly through a tunnel, port forwarding, `--ip 0.0.0.0` or a deployment.
 
 ```sh
 npm run dev -- --ip 127.0.0.1 --port 8787
@@ -151,7 +158,8 @@ Add a server entry with that path to the active file. Keep every other key in th
   "mcpServers": {
     "google-sheets-crm": {
       "command": "C:\\Program Files\\nodejs\\npx.cmd",
-      "args": ["-y", "mcp-remote@0.19.0", "http://127.0.0.1:8787/mcp"]
+      "args": ["-y", "mcp-remote@0.19.0", "http://127.0.0.1:8787/mcp", "--header", "Authorization:${AUTH_HEADER}"],
+      "env": { "AUTH_HEADER": "Bearer <MCP_BEARER_TOKEN from .dev.vars>" }
     }
   }
 }
@@ -161,6 +169,8 @@ Add a server entry with that path to the active file. Keep every other key in th
 - Use the explicit `npx.cmd` path rather than a bare `"npx"`. Claude Desktop does not necessarily see the same `PATH` as your terminal, and a bare command may not start.
 - `google-sheets-crm` is only the name Claude Desktop shows for the server.
 - `mcp-remote` 0.19.0 was the version used for the recorded evidence. Pinning it keeps the bridge from changing between runs.
+- `AUTH_HEADER` holds the word `Bearer`, a space and the token. `mcp-remote` substitutes it into the header. Keep the space out of `args`, because Claude Desktop on Windows can split an argument at a space. The file now holds a secret: do not share it.
+- The recorded run below predates endpoint authentication and used no header.
 - The URL uses `127.0.0.1`, matching the address the Worker is bound to.
 
 ### Step 4: Restart Claude Desktop and check the tool
@@ -201,6 +211,8 @@ The server does not implement fuzzy or semantic search. When Claude finds a cont
 
 - **`google-sheets-crm` is not listed.** The wrong configuration file was edited, the JSON is invalid (a trailing comma or single backslashes in the path), or Claude Desktop was not fully restarted. Check which file is active (Step 2).
 - **The server fails to start.** The `command` path is wrong, or `npx` could not download `mcp-remote`. Run the same command in PowerShell, with the path and arguments from your configuration, to see the error directly. Stop it with Ctrl+C afterwards.
+- **`401 UNAUTHENTICATED`, or `mcp-remote` tries to open an OAuth login.** The token in `AUTH_HEADER` is missing or differs from the one in `.dev.vars`. Correct it and restart Claude Desktop. This server does not support OAuth.
+- **`500 CONFIGURATION_ERROR` for every request.** `MCP_BEARER_TOKEN` is missing or invalid in `.dev.vars`.
 - **Connection refused.** The Worker is not running, or it is bound to a different address or port from the URL in `args`. Check `http://127.0.0.1:8787/health`.
 - **The tool returns an error.** The error codes are the ones described under [Expected results](#expected-results). Fix `.dev.vars` or the spreadsheet sharing, then confirm with `npm run test:live`.
 - **Reading logs.** Where to find Claude Desktop's logs depends on the app version and installation. Some versions link to them from **Settings → Developer**, but the version used for the recorded run had no Developer section. On that installation the logs were in `%LOCALAPPDATA%\Claude\Logs`: `main.log` held the startup diagnostics, `mcp.log` could be empty, and a separate log for each MCP server was not necessarily present. If none of these help, the Worker's terminal and running the `command` by hand (above) are the more reliable checks. The Worker's own log lines contain no contact data or credentials, but Claude Desktop's logs can include local paths and full tool results. Read them locally. Do not paste them, `.dev.vars` or the configuration file into issues, PRs or chats. An error code and a short description are enough.

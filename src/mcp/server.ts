@@ -23,7 +23,7 @@ export interface McpServerDependencies {
   /**
    * The configured contact repository. Resolved when a tool runs, not when
    * the server is built, so invalid configuration fails the tool call with a
-   * safe error while discovery still works.
+   * safe error while authenticated discovery still works.
    */
   readonly contactRepository: () => ContactRepository;
   /**

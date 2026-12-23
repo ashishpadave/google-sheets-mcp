@@ -5,7 +5,7 @@
  * discovery, input rejection, delegation and result mapping.
  */
 import { runInDurableObject } from "cloudflare:test";
-import { env, exports } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import {
   Client,
   StreamableHTTPClientTransport,
@@ -46,6 +46,7 @@ import {
   testContact,
   testTokenProvider,
 } from "../helpers/sheets";
+import { authorizedWorkerFetch } from "../helpers/worker";
 
 const MCP_URL = "http://localhost/mcp";
 const MODERN_REVISION = "2026-07-28";
@@ -671,12 +672,9 @@ describe("enhance_contact routing to the write coordinator Durable Object", () =
 
 describe("enhance_contact through the Worker entry point", () => {
   it.each(ERAS)(
-    "is discoverable and fails safely without configuration (%s)",
+    "is discoverable and fails safely without Google configuration (%s)",
     async (era) => {
-      const client = await connectTo(
-        (input, init) => exports.default.fetch(new Request(input, init)),
-        era,
-      );
+      const client = await connectTo(authorizedWorkerFetch, era);
       const { tools } = await client.listTools();
       expect(tools.map((tool) => tool.name)).toContain(ENHANCE_CONTACT_TOOL);
 

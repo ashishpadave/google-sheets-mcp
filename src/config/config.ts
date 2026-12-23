@@ -102,6 +102,19 @@ export function getConfig(env: object): AppConfig {
   return config;
 }
 
+/**
+ * Returns the validated `MCP_BEARER_TOKEN` alone, so that authentication does
+ * not depend on the Google configuration. Throws `ConfigurationError`.
+ */
+export function getMcpBearerToken(env: object): string {
+  const values = env as Readonly<Record<string, unknown>>;
+  const token = parseBearerToken(values[CONFIG_KEYS.mcpBearerToken]);
+  if (!token.ok) {
+    throw new ConfigurationError([token.issue]);
+  }
+  return token.value;
+}
+
 /** Validates configuration without caching. Throws `ConfigurationError`. */
 export function parseConfig(env: object): AppConfig {
   const values = env as Readonly<Record<string, unknown>>;

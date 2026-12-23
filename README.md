@@ -2,7 +2,7 @@
 
 A model-independent Model Context Protocol (MCP) server that exposes a small, controlled set of contact-management operations backed by a designated Google Sheet.
 
-**Project status:** MVP 0.1 requirements approved; TypeScript/Cloudflare Workers architecture approved 2026-12-22. Implementation has started: the Worker foundation, a stateless MCP endpoint, configuration validation, Google service-account authentication, the contact domain model, the Google Sheets repository adapter, the write journal model and the write coordinator Durable Object are in place. All three CRM tools are implemented: read-only `search_contacts`, and `add_contact` and `enhance_contact` through the write coordinator (see [Development](#development)). **The MCP endpoint is not authenticated yet, so it must not be deployed publicly.**
+**Project status:** MVP 0.1 requirements approved; TypeScript/Cloudflare Workers architecture approved 2026-12-22. Implementation has started: the Worker foundation, a stateless MCP endpoint, configuration validation, Google service-account authentication, the contact domain model, the Google Sheets repository adapter, the write journal model and the write coordinator Durable Object are in place. All three CRM tools are implemented: read-only `search_contacts`, and `add_contact` and `enhance_contact` through the write coordinator (see [Development](#development)). Every request to the MCP endpoint needs the configured bearer token (see [Endpoint authentication](#endpoint-authentication)). Nothing is deployed publicly.
 
 > Independent portfolio demonstration; not a client engagement.
 
@@ -16,7 +16,7 @@ Small teams often maintain contact records in Google Sheets. This project explor
 - `add_contact` (implemented): validate and add a contact; detect matching email addresses and return candidates/comparison details rather than silently merging.
 - `enhance_contact` (implemented): update an explicitly selected existing contact only after user confirmation, filling blank fields by default and requiring explicit selection to replace populated values.
 - Restrict access to one configured spreadsheet and worksheet.
-- Require bearer-token authentication at the remote MCP endpoint (not implemented yet).
+- Require bearer-token authentication at the remote MCP endpoint (implemented).
 - Keep the MCP server independent of any particular AI model or vendor.
 
 ## Technology and architecture
@@ -61,7 +61,7 @@ No Docker deployment, PostgreSQL, Redis, Cloudflare Tunnel or Caddy is used.
 
 ## Development
 
-Everything below runs locally, and nothing is deployed. No Cloudflare account is needed. The tests need no Google credentials or network access, and `npm run dev` starts without them. Only a tool call reads the [configuration](#configuration); without it, the call returns a `CONFIGURATION_ERROR` tool error.
+Everything below runs locally, and nothing is deployed. No Cloudflare account is needed. The tests need no Google credentials or network access, and `npm run dev` starts without them. `/mcp` needs a valid `MCP_BEARER_TOKEN` in the [configuration](#configuration) and rejects every request without one. The Google values are read only by a tool call; without them, the call returns a `CONFIGURATION_ERROR` tool error.
 
 ### Prerequisites
 
@@ -87,14 +87,16 @@ This starts the Worker under `wrangler dev` on the local Workers runtime (`worke
 
 | Route | Behaviour |
 |---|---|
-| `GET /health` | `200 {"status":"ok"}`. Calls no external service |
-| `POST /mcp` | MCP Streamable HTTP endpoint, stateless. Serves the [`search_contacts`, `add_contact` and `enhance_contact`](#mcp-tools) tools |
+| `GET /health` | `200 {"status":"ok"}`. No authentication. Calls no external service |
+| `POST /mcp` | MCP Streamable HTTP endpoint, stateless. Requires the [bearer token](#endpoint-authentication). Serves the [`search_contacts`, `add_contact` and `enhance_contact`](#mcp-tools) tools |
 | anything else | `404` with a JSON error |
 
-Check it with an MCP client such as MCP Inspector (Streamable HTTP, URL `http://localhost:8787/mcp`), or with curl:
+Check it with an MCP client such as MCP Inspector (Streamable HTTP, URL `http://localhost:8787/mcp`, header `Authorization: Bearer <token>`), or with curl:
 
 ```sh
+read -rs MCP_TOKEN   # paste the MCP_BEARER_TOKEN value from .dev.vars, then press Enter
 curl -s http://localhost:8787/mcp \
+  -H "authorization: Bearer $MCP_TOKEN" \
   -H 'content-type: application/json' \
   -H 'accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
@@ -103,9 +105,48 @@ curl -s http://localhost:8787/mcp \
 **How the MCP endpoint works.** It uses the official SDK's `createMcpHandler` and builds a new server instance for every request, so no session or protocol state is kept between requests.
 
 - Clients on protocol revision 2026-07-28 are served without an initialization handshake.
-- 2025-era clients send `initialize` and are served by the SDK's stateless fallback. No `Mcp-Session-Id` is issued, and `GET` and `DELETE` return `405`.
+- 2025-era clients send `initialize` and are served by the SDK's stateless fallback. No `Mcp-Session-Id` is issued, and authenticated `GET` and `DELETE` requests return `405`.
 - Request bodies are limited to 32 KiB.
-- **There is no authentication yet.** Anyone who can reach the endpoint can read, add and change contacts through all three tools. Do not deploy it publicly or expose `wrangler dev` beyond localhost. Bearer-token authentication (ADR-002, FR-05) is a separate issue.
+
+### Endpoint authentication
+
+Every request to `/mcp`, whatever its method, must send `Authorization: Bearer <MCP_BEARER_TOKEN>` (ADR-002, FR-05). [`src/http/authentication.ts`](src/http/authentication.ts) checks it before any MCP handling, so an unauthenticated caller can neither discover nor call a tool.
+
+| Request or configuration | Answer |
+|---|---|
+| Header missing, malformed or with the wrong token | `401`, `WWW-Authenticate: Bearer`, code `UNAUTHENTICATED`. The answer is the same in each case |
+| `MCP_BEARER_TOKEN` missing or invalid on the server | `500`, code `CONFIGURATION_ERROR`, for every request. One log line names the variable, never its value |
+| Correct token | Handled by the MCP endpoint |
+
+- The SHA-256 digests of the two tokens are compared with the Workers runtime's `crypto.subtle.timingSafeEqual`, so timing reveals neither the token's length nor how much of it matched.
+- Tokens and `Authorization` headers are never logged or returned. A token in the URL is not accepted.
+- **One shared token gives access to all three tools, including the writes.** It does not identify a user. There is no rate limiting or origin check yet, so keep `wrangler dev` on localhost.
+
+#### Rotating the token
+
+Rotate the token on a schedule that suits you, and at once if it may have leaked. Only one token is valid at a time, so clients are rejected from the moment the server changes until they are given the new token.
+
+1. **Generate** a new random token: `node -e "console.log(crypto.randomBytes(32).toString('base64url'))"`. Do not put it in a command line, an issue, a PR or a log.
+2. **Update the secret.**
+   - Local: replace `MCP_BEARER_TOKEN` in `.dev.vars`.
+   - Deployed Worker (once deployment is approved): run `npx wrangler secret put MCP_BEARER_TOKEN` and paste the token at the prompt.
+3. **Restart or redeploy.** Locally, stop and restart `npm run dev`. `wrangler secret put` creates and deploys a new Worker version itself. If you use gradual deployments, run `npx wrangler versions secret put MCP_BEARER_TOKEN` instead and deploy that version to 100% of traffic.
+4. **Update the clients** with the new token.
+5. **Verify both tokens** with the check below: the new one must give `200` and the old one `401`. If the old token still works, the old version is still running: repeat step 3.
+
+```sh
+check() {   # paste a token, then press Enter; prints the HTTP status
+  read -rs TOKEN
+  curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/mcp \
+    -H "authorization: Bearer $TOKEN" \
+    -H 'content-type: application/json' \
+    -H 'accept: application/json, text/event-stream' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
+  unset TOKEN
+}
+check   # new token: 200
+check   # old token: 401
+```
 
 ### Configuration
 
@@ -116,7 +157,7 @@ The Worker reads four values. Locally they live in `.dev.vars`, which Git ignore
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | The service account's JSON key file, unchanged | JSON object; `type` is `service_account`; `client_email` is a `*.gserviceaccount.com` address; `private_key` is an unencrypted PKCS#8 PEM. Other fields are ignored, including `token_uri`: the token endpoint is fixed in code |
 | `GOOGLE_SPREADSHEET_ID` | The spreadsheet ID from its URL | 20–128 letters, digits, `-` or `_` |
 | `GOOGLE_SHEET_NAME` | The worksheet (tab) title | 1–100 printable characters, not only spaces |
-| `MCP_BEARER_TOKEN` | The MCP endpoint's bearer token | 32–512 characters from `A–Z a–z 0–9 - . _ ~ + /`, optionally ending in `=` |
+| `MCP_BEARER_TOKEN` | The MCP endpoint's bearer token | 32–512 characters from `A–Z a–z 0–9 - . _ ~ + /`, optionally ending in `=`. The placeholder in `.dev.vars.example` is too short on purpose, so it is never accepted |
 
 **Service-account secret format.** One secret, `GOOGLE_SERVICE_ACCOUNT_JSON`, holds the key file exactly as Google issues it. Separate email and private-key secrets are not supported. A typical key file is about 2.3 KB, within Cloudflare's 5 KB limit for one secret.
 
@@ -127,7 +168,7 @@ Set up locally:
 3. Keep the downloaded key file outside the repository, and share only the demonstration spreadsheet with the service account.
 4. Fill in the spreadsheet ID, the sheet name and a bearer token of at least 32 random characters, for example from `node -e "console.log(crypto.randomBytes(32).toString('base64url'))"`.
 
-**How configuration is validated.** A Worker has no startup phase, so `getConfig(env)` in [`src/config/config.ts`](src/config/config.ts) validates the values the first time they are needed and caches the result for that `env`. Missing or malformed values raise a `ConfigurationError` (`code: "CONFIGURATION_ERROR"`) that lists every problem by variable name. The error never contains a configured value, so it is safe to log.
+**How configuration is validated.** Authentication validates `MCP_BEARER_TOKEN` on every `/mcp` request, independently of the Google values. A Worker has no startup phase, so `getConfig(env)` in [`src/config/config.ts`](src/config/config.ts) validates the values the first time they are needed and caches the result for that `env`. Missing or malformed values raise a `ConfigurationError` (`code: "CONFIGURATION_ERROR"`) that lists every problem by variable name. The error never contains a configured value, so it is safe to log.
 
 ### Google service-account authentication
 
@@ -234,9 +275,13 @@ The tool only forwards: the Worker builds the coordinator address from validated
 Example invocation, with `npm run dev` running and `.dev.vars` pointing at a synthetic spreadsheet shared with the service account as **Editor** (MCP Inspector CLI, as in the [search demo](docs/demo/search-contacts-demo.md)). The [add_contact demo](docs/demo/add-contact-demo.md#3-mcp-client-demonstration) runs it against a separate `AddDemo` tab, so the search seed stays unchanged:
 
 ```sh
-INSPECT="npx -y @modelcontextprotocol/inspector@2.20.0 --cli http://127.0.0.1:8787/mcp --transport http"
+read -rs MCP_TOKEN   # paste the MCP_BEARER_TOKEN value from .dev.vars, then press Enter
+inspect() {
+  npx -y @modelcontextprotocol/inspector@2.20.0 --cli http://127.0.0.1:8787/mcp --transport http \
+    --header "Authorization: Bearer $MCP_TOKEN" "$@"
+}
 KEY=$(node -e "console.log(crypto.randomUUID())")
-$INSPECT --method tools/call --tool-name add_contact \
+inspect --method tools/call --tool-name add_contact \
   --tool-arg idempotency_key=$KEY --tool-arg "name=Demo Contact 99" \
   --tool-arg email=demo99@example.com --tool-arg "company=Synthetic Demo Ltd"
 # Run the same command again with the same KEY: outcome IDEMPOTENT_REPLAY, nothing written.
@@ -411,7 +456,8 @@ npm run check       # generated types up to date + format:check + lint + typeche
 npm run test:live   # live Google Sheets checks (search, add, enhance); need .dev.vars (not part of check)
 ```
 
-- Tests run inside the Workers runtime through [`@cloudflare/vitest-plugin`](https://developers.cloudflare.com/workers/testing/vitest-integration/), configured from `wrangler.jsonc`. They call the Worker's own `fetch` handler, and the MCP tests drive it with the official MCP client on both protocol paths. They need no credentials or network access. Wrangler loads a local `.dev.vars` even into tests, so [`vitest.config.ts`](vitest.config.ts) blanks all four configuration bindings and answers every outbound `fetch` with an error. Local credentials therefore never reach the ordinary suite.
+- Tests run inside the Workers runtime through [`@cloudflare/vitest-plugin`](https://developers.cloudflare.com/workers/testing/vitest-integration/), configured from `wrangler.jsonc`. They call the Worker's own `fetch` handler, and the MCP tests drive it with the official MCP client on both protocol paths. They need no credentials or network access. Wrangler loads a local `.dev.vars` even into tests, so [`vitest.config.ts`](vitest.config.ts) blanks the Google configuration, binds a synthetic bearer token and answers every outbound `fetch` with an error. Local credentials therefore never reach the ordinary suite.
+- Endpoint authentication tests ([`test/http-authentication.test.ts`](test/http-authentication.test.ts)) cover missing, malformed and incorrect credentials for every tool and HTTP method, with no Google or coordinator call; a missing or invalid configured token; discovery and invocation of all three tools with the correct token on both protocol eras; the constant-time comparison; and that no token reaches a response or a log line.
 - `add_contact` MCP tests ([`test/mcp/add-contact-tool.test.ts`](test/mcp/add-contact-tool.test.ts)) cover discovery and invocation on both protocol eras, every invalid-input class (including unknown and server-managed fields), creation, idempotent replay, duplicate candidates and previews, and the mapping of `IDEMPOTENCY_CONFLICT`, `WRITE_UNRESOLVED`, upstream, configuration and internal failures. They run the real coordinator logic over an in-memory journal and sheet, once over the Sheets adapter (one append, search still on its read path), and once against the real Durable Object to show the add reaches it. They also check that no contact value, token or error message reaches a result or a log line.
 - `search_contacts` tests cover the application service ([`test/application/`](test/application/)): each field, case, trimming, notes exclusion, limits, input validation, and propagation of repository errors. They also cover the MCP tool ([`test/mcp/`](test/mcp/)): discovery and invocation on both protocol eras, invalid input, empty results and safe error mapping. One set runs the tool over the real Sheets adapter and an in-memory Sheets API, to confirm it only reads.
 - Reliability tests ([`test/reliability/`](test/reliability/)) build the coordinator the way the Durable Object does: the journal in real object storage and the real Sheets adapter. They inject faults into the in-memory Sheets API's HTTP answers. They cover concurrent same-key, conflicting-key and same-email adds (one append each), duplicate previews without mutation, canonical rows, RAW literals, the journal at the dispatch boundary, a 403, timeouts, lost responses and 5xx before and after the row lands, failed reconciliation reads, an object aborted mid-append, and `search_contacts` while writes are blocked. See the [add_contact demo](docs/demo/add-contact-demo.md#1-automated-reliability-tests).
@@ -434,7 +480,9 @@ npm run test:live   # live Google Sheets checks (search, add, enhance); need .de
 src/
   index.ts            Worker entry point; delegates to the router, no application logic
   http/router.ts      Routes /mcp and /health; JSON 404/405
-  http/responses.ts   JSON response helpers for non-MCP routes
+  http/authentication.ts
+                      Bearer-token check in front of /mcp
+  http/responses.ts   JSON response helpers outside the MCP handler
   mcp/handler.ts      Stateless MCP Streamable HTTP handler
   mcp/server.ts       Per-request MCP server factory; registers the tools
   mcp/tools/          One module per MCP tool (search_contacts, add_contact, enhance_contact)
@@ -500,7 +548,9 @@ The M3.3 verification ([#37](https://github.com/ashishpadave/google-sheets-mcp/i
 
 The `enhance_contact` MCP tool ([#44](https://github.com/ashishpadave/google-sheets-mcp/issues/44)) forwards every enhancement to the coordinator's enhancement workflow. Its verification ([#45](https://github.com/ashishpadave/google-sheets-mcp/issues/45)) adds reliability tests, a live check on an isolated worksheet and an MCP Inspector walkthrough ([enhance_contact demo](docs/demo/enhance-contact-demo.md)). An edit made directly in the spreadsheet can still race with an enhancement, because Google Sheets has no row-level compare-and-swap.
 
-Next: the deployed persistence test, the operator resolution mechanism and endpoint authentication, each in its own issue, built on this foundation.
+Bearer-token authentication ([#48](https://github.com/ashishpadave/google-sheets-mcp/issues/48)) protects the MCP endpoint and all three tools.
+
+Next: the deployed persistence test and the operator resolution mechanism, each in its own issue, built on this foundation.
 
 ## Licence
 

@@ -1,5 +1,5 @@
 import { runInDurableObject } from "cloudflare:test";
-import { env, exports } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import {
   Client,
   StreamableHTTPClientTransport,
@@ -43,6 +43,7 @@ import {
   testContact,
   testTokenProvider,
 } from "../helpers/sheets";
+import { authorizedWorkerFetch } from "../helpers/worker";
 
 const MCP_URL = "http://localhost/mcp";
 const MODERN_REVISION = "2026-07-28";
@@ -715,19 +716,19 @@ describe("add_contact routing to the write coordinator Durable Object", () => {
 });
 
 describe("add_contact through the Worker entry point", () => {
-  const workerFetch = (input: string | URL | Request, init?: RequestInit) =>
-    exports.default.fetch(new Request(input, init));
-
-  it.each(ERAS)("is discoverable without configuration (%s)", async (era) => {
-    const client = await connectTo(workerFetch, era);
-    const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name)).toEqual(
-      expect.arrayContaining([ADD_CONTACT_TOOL, SEARCH_CONTACTS_TOOL]),
-    );
-  });
+  it.each(ERAS)(
+    "is discoverable without Google configuration (%s)",
+    async (era) => {
+      const client = await connectTo(authorizedWorkerFetch, era);
+      const { tools } = await client.listTools();
+      expect(tools.map((tool) => tool.name)).toEqual(
+        expect.arrayContaining([ADD_CONTACT_TOOL, SEARCH_CONTACTS_TOOL]),
+      );
+    },
+  );
 
   it("fails safely with CONFIGURATION_ERROR when configuration is missing", async () => {
-    const client = await connectTo(workerFetch, "modern");
+    const client = await connectTo(authorizedWorkerFetch, "modern");
     const result = await add(client, ADD_GRACE);
 
     expect(errorOf(result)).toEqual({

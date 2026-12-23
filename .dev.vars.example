@@ -19,6 +19,9 @@ GOOGLE_SPREADSHEET_ID=replace-with-the-spreadsheet-id
 # The worksheet (tab) title, exactly as it appears in the spreadsheet.
 GOOGLE_SHEET_NAME=Contacts
 
+# The token MCP clients must send as "Authorization: Bearer <token>".
 # At least 32 random characters, for example from:
 #   node -e "console.log(crypto.randomBytes(32).toString('base64url'))"
-MCP_BEARER_TOKEN=replace-with-a-random-token-of-at-least-32-characters
+# The placeholder is deliberately too short to be accepted: until it is
+# replaced, /mcp rejects every request.
+MCP_BEARER_TOKEN=replace-me

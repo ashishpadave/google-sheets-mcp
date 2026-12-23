@@ -1,4 +1,3 @@
-import { exports } from "cloudflare:workers";
 import {
   Client,
   StreamableHTTPClientTransport,
@@ -23,6 +22,7 @@ import {
   testContact,
   testTokenProvider,
 } from "../helpers/sheets";
+import { authorizedWorkerFetch } from "../helpers/worker";
 
 const MCP_URL = "http://localhost/mcp";
 const MODERN_REVISION = "2026-07-28";
@@ -358,18 +358,18 @@ describe("search_contacts over the Google Sheets adapter", () => {
 });
 
 describe("search_contacts through the Worker entry point", () => {
-  const workerFetch = (input: string | URL | Request, init?: RequestInit) =>
-    exports.default.fetch(new Request(input, init));
-
-  it.each(ERAS)("is discoverable without configuration (%s)", async (era) => {
-    const client = await connectTo(workerFetch, era);
-    const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name)).toContain(SEARCH_CONTACTS_TOOL);
-  });
+  it.each(ERAS)(
+    "is discoverable without Google configuration (%s)",
+    async (era) => {
+      const client = await connectTo(authorizedWorkerFetch, era);
+      const { tools } = await client.listTools();
+      expect(tools.map((tool) => tool.name)).toContain(SEARCH_CONTACTS_TOOL);
+    },
+  );
 
   it("fails safely with CONFIGURATION_ERROR when configuration is missing", async () => {
     // The test Worker has no Google configuration bindings.
-    const client = await connectTo(workerFetch, "modern");
+    const client = await connectTo(authorizedWorkerFetch, "modern");
     const result = await client.callTool({
       name: SEARCH_CONTACTS_TOOL,
       arguments: { query: "ada" },

@@ -63,7 +63,7 @@ If cleanup ever fails, delete the leftover `LiveEnhance …` tab by hand, and on
 
 ## 3. MCP client demonstration
 
-This uses the `AddDemo` tab from the [add_contact demo](add-contact-demo.md#3-mcp-client-demonstration), so the search seed stays unchanged. Each run adds one new synthetic contact and enhances only that one. The endpoint has no authentication yet, so keep it on localhost:
+This uses the `AddDemo` tab from the [add_contact demo](add-contact-demo.md#3-mcp-client-demonstration), so the search seed stays unchanged. Each run adds one new synthetic contact and enhances only that one. Every request needs the [bearer token](../../README.md#endpoint-authentication) from `.dev.vars`. Keep the Worker on localhost:
 
 ```sh
 npm run dev -- --ip 127.0.0.1 --port 8787 --var GOOGLE_SHEET_NAME:AddDemo
@@ -72,42 +72,46 @@ npm run dev -- --ip 127.0.0.1 --port 8787 --var GOOGLE_SHEET_NAME:AddDemo
 In another terminal (Git Bash):
 
 ```sh
-INSPECT="npx -y @modelcontextprotocol/inspector@2.20.0 --cli http://127.0.0.1:8787/mcp --transport http"
+read -rs MCP_TOKEN   # paste the MCP_BEARER_TOKEN value from .dev.vars, then press Enter
+inspect() {
+  npx -y @modelcontextprotocol/inspector@2.20.0 --cli http://127.0.0.1:8787/mcp --transport http \
+    --header "Authorization: Bearer $MCP_TOKEN" "$@"
+}
 EMAIL="demo.enhance.$(date +%s)@example.net"
 uuid() { node -e "console.log(crypto.randomUUID())"; }
 
 # Tool discovery: search_contacts, add_contact, enhance_contact
-$INSPECT --method tools/list
+inspect --method tools/list
 
 # 1. Add a synthetic contact with a blank phone
-$INSPECT --method tools/call --tool-name add_contact \
+inspect --method tools/call --tool-name add_contact \
   --tool-arg idempotency_key=$(uuid) --tool-arg "name=Demo Enhance Person" \
   --tool-arg email=$EMAIL --tool-arg "company=Synthetic Demo Ltd"
 
 # 2. Preview: a new key and the same email give DUPLICATE_CONTACT.
 #    Copy contact_id and record_version from its candidate.
-$INSPECT --method tools/call --tool-name add_contact \
+inspect --method tools/call --tool-name add_contact \
   --tool-arg idempotency_key=$(uuid) --tool-arg "name=Demo Enhance Person" \
   --tool-arg email=$EMAIL --tool-arg "company=Renamed Demo Ltd"
 ID=...        # candidates[0].contact.contact_id
 VERSION=...   # candidates[0].record_version
 
 # 3. Confirmed fill
-$INSPECT --method tools/call --tool-name enhance_contact \
+inspect --method tools/call --tool-name enhance_contact \
   --tool-arg contact_id=$ID --tool-arg expected_record_version=$VERSION \
   --tool-arg 'fill_fields={"phone":"+1 555 0146"}' --tool-arg confirm=true
 
 # 4. The same command again: STALE_CONTACT, nothing written
 
 # 5. Repeat step 2 for a fresh VERSION, then replace explicitly
-$INSPECT --method tools/call --tool-name enhance_contact \
+inspect --method tools/call --tool-name enhance_contact \
   --tool-arg contact_id=$ID --tool-arg expected_record_version=$VERSION \
   --tool-arg 'replace_fields={"company":"Renamed Demo Ltd"}' --tool-arg confirm=true
 
 # 6. Repeat step 2 for a fresh VERSION, then step 5 again: NO_EFFECTIVE_CHANGES.
 #    With confirm=false: an input validation error.
 
-$INSPECT --method tools/call --tool-name search_contacts --tool-arg query=$EMAIL
+inspect --method tools/call --tool-name search_contacts --tool-arg query=$EMAIL
 ```
 
 In a real conversation the client shows the user the preview from step 2 and the exact change, and sends `confirm: true` only after approval. Here the person running the commands takes that role. After a tool error, the Inspector CLI also prints its own `tool_is_error` line.
