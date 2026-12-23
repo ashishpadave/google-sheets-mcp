@@ -6,7 +6,7 @@
 | Transport | Streamable HTTP, stateless |
 | Header | `Authorization: Bearer <token>` |
 
-**Status:** these configurations have not yet been run against the deployed endpoint ([results so far](tool-verification.md)).
+**Status:** verified on the deployed endpoint with MCP Inspector and Claude Code ([results](tool-verification.md)). The Claude Desktop setup has been used with a local Worker only.
 
 ## Protect the token
 
