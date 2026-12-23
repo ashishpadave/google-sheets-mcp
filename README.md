@@ -107,6 +107,13 @@ curl -s http://localhost:8787/mcp \
 - Clients on protocol revision 2026-07-28 are served without an initialization handshake.
 - 2025-era clients send `initialize` and are served by the SDK's stateless fallback. No `Mcp-Session-Id` is issued, and authenticated `GET` and `DELETE` requests return `405`.
 - Request bodies are limited to 32 KiB.
+- JSON-RPC batches are not supported. A `POST` whose body is a JSON array, of any length, is refused before the SDK sees it, and none of its messages runs. The answer is `400` with this body:
+
+  ```json
+  {"error":{"code":"BATCH_NOT_SUPPORTED","message":"JSON-RPC batches are not supported. Send one message per request."}}
+  ```
+
+  Authentication (`401`) and the rate limit (`429`) are checked first, and a body over 32 KiB is answered with `413`.
 
 ### Endpoint authentication
 
@@ -121,21 +128,6 @@ Every request to `/mcp`, whatever its method, must send `Authorization: Bearer <
 - The SHA-256 digests of the two tokens are compared with the Workers runtime's `crypto.subtle.timingSafeEqual`, so timing reveals neither the token's length nor how much of it matched.
 - Tokens and `Authorization` headers are never logged or returned. A token in the URL is not accepted.
 - **One shared token gives access to all three tools, including the writes.** It does not identify a user. There is no origin check yet, so keep `wrangler dev` on localhost.
-
-### Rate limit
-
-Authenticated requests to `/mcp` are limited to **60 per minute with a burst of 10**, per bearer token and Workers isolate ([`src/http/rate-limit.ts`](src/http/rate-limit.ts)).
-
-- **Accounting.** A token bucket holds 10 permits and regains one every second. Ten requests may arrive at once, then one per second; at most 70 are admitted in any 60 seconds.
-- **What counts.** Every authenticated HTTP request takes one permit, whatever its method or result. This includes `initialize`, notifications and `tools/list`, so connecting uses part of the burst. Requests answered `401`, `500` for a missing or invalid `MCP_BEARER_TOKEN`, or `429` take none, and neither does `/health`.
-- **Over the limit.** The answer is `429` with code `RATE_LIMITED`. `Retry-After` gives the whole seconds until a request will be admitted, if no other request takes that permit first. The request never reaches a tool, so it is safe to send again.
-- **Token handling.** Authentication runs first and does not depend on the limit. The limiter keeps only the SHA-256 digest of the accepted token, in memory, and logs nothing.
-
-Limitations:
-
-- **It is not a global limit.** Each isolate counts separately and starts again when Cloudflare evicts it, so a client served by several isolates can exceed 60 per minute. It is a safeguard for the demonstration, not protection against abuse.
-- **A JSON-RPC batch counts as one request.** The SDK accepts batches of up to 100 messages from 2025-era clients, so one permit can carry up to 100 tool calls.
-- **Unauthenticated requests are not limited.** They are rejected before any MCP handling, but still use the Worker's request quota.
 
 #### Rotating the token
 
@@ -162,6 +154,20 @@ check() {   # paste a token, then press Enter; prints the HTTP status
 check   # new token: 200
 check   # old token: 401
 ```
+
+### Rate limit
+
+Authenticated requests to `/mcp` are limited to **60 per minute with a burst of 10**, per bearer token and Workers isolate ([`src/http/rate-limit.ts`](src/http/rate-limit.ts)).
+
+- **Accounting.** A token bucket holds 10 permits and regains one every second. Ten requests may arrive at once, then one per second; at most 70 are admitted in any 60 seconds.
+- **What counts.** Every authenticated HTTP request takes one permit, whatever its method or result. This includes `initialize`, notifications and `tools/list`, so connecting uses part of the burst. A refused batch also takes one. Since batches are refused, one permit allows at most one tool call. Requests answered `401`, `500` for a missing or invalid `MCP_BEARER_TOKEN`, or `429` take none, and neither does `/health`.
+- **Over the limit.** The answer is `429` with code `RATE_LIMITED`. `Retry-After` gives the whole seconds until a request will be admitted, if no other request takes that permit first. The request never reaches a tool, so it is safe to send again.
+- **Token handling.** Authentication runs first and does not depend on the limit. The limiter keeps only the SHA-256 digest of the accepted token, in memory, and logs nothing.
+
+Limitations:
+
+- **It is not a global limit.** Each isolate counts separately and starts again when Cloudflare evicts it, so a client served by several isolates can exceed 60 per minute. It is a safeguard for the demonstration, not protection against abuse.
+- **Unauthenticated requests are not limited.** They are rejected before any MCP handling, but still use the Worker's request quota.
 
 ### Configuration
 

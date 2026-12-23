@@ -3,17 +3,19 @@
  *
  * Routes:
  * - `/mcp`: MCP Streamable HTTP endpoint. Every request, whatever its method,
- *   must pass bearer-token authentication first, then the rate limit. After
- *   that, methods, content negotiation and protocol errors are handled by the
- *   MCP SDK. Tools use the configuration and the write coordinator binding in
- *   `env`.
+ *   must pass bearer-token authentication first, then the rate limit.
+ *   JSON-RPC batches are refused. After that, methods, content negotiation
+ *   and protocol errors are handled by the MCP SDK. Tools use the
+ *   configuration and the write coordinator binding in `env`.
  * - `GET /health`: liveness check, without authentication. Touches no
  *   external service.
  */
 import { handleMcpRequest } from "../mcp/handler";
 import { authenticate } from "./authentication";
+import { isBatchRequest } from "./batch";
 import { mcpRateLimiter } from "./rate-limit";
 import {
+  batchNotSupported,
   jsonResponse,
   methodNotAllowed,
   notFound,
@@ -42,7 +44,8 @@ export async function handleRequest(
 
 /**
  * Authentication comes first, so a rejected credential neither uses up the
- * token's allowance nor learns whether it is exhausted.
+ * token's allowance nor learns whether it is exhausted. The body is only read
+ * after both checks.
  */
 async function handleMcpRoute(request: Request, env: Env): Promise<Response> {
   const authentication = await authenticate(request, env);
@@ -52,6 +55,9 @@ async function handleMcpRoute(request: Request, env: Env): Promise<Response> {
   const limit = mcpRateLimiter.take(authentication.tokenId);
   if (!limit.allowed) {
     return rateLimited(limit.retryAfterSeconds);
+  }
+  if (await isBatchRequest(request)) {
+    return batchNotSupported();
   }
   return handleMcpRequest(request, env);
 }

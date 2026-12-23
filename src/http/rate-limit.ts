@@ -7,8 +7,8 @@
  * may arrive at once, then one per second, and at most 70 are admitted in any
  * 60 seconds. A refused request takes no permit and does not delay the next.
  *
- * The unit is the HTTP request, counted before its body is read. A JSON-RPC
- * batch, which only 2025-era requests can use, therefore takes one permit.
+ * The unit is the HTTP request, counted before its body is read. JSON-RPC
+ * batches are refused (`batch.ts`), so a request makes at most one tool call.
  *
  * The state is in memory. Each Workers isolate counts separately and starts
  * again when it is evicted, so the limit is approximate, not global

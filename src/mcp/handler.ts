@@ -25,8 +25,9 @@
  *
  * The handler performs no authentication or rate limiting itself: the router
  * calls it only after `authenticate` (`src/http/authentication.ts`) and the
- * rate limit (`src/http/rate-limit.ts`) have accepted the request. Origin
- * checks are not implemented yet.
+ * rate limit (`src/http/rate-limit.ts`) have accepted the request, and only
+ * for single messages (`src/http/batch.ts`). Origin checks are not
+ * implemented yet.
  */
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { type AppConfig, getConfig } from "../config/config";

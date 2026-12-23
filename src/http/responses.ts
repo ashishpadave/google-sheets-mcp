@@ -10,6 +10,7 @@ export type HttpErrorCode =
   | "METHOD_NOT_ALLOWED"
   | "UNAUTHENTICATED"
   | "RATE_LIMITED"
+  | "BATCH_NOT_SUPPORTED"
   | "CONFIGURATION_ERROR";
 
 export function jsonResponse(
@@ -57,6 +58,14 @@ export function rateLimited(retryAfterSeconds: number): Response {
     "RATE_LIMITED",
     "Too many requests. Retry after the time in the Retry-After header.",
     { "retry-after": String(retryAfterSeconds) },
+  );
+}
+
+export function batchNotSupported(): Response {
+  return errorResponse(
+    400,
+    "BATCH_NOT_SUPPORTED",
+    "JSON-RPC batches are not supported. Send one message per request.",
   );
 }
 
