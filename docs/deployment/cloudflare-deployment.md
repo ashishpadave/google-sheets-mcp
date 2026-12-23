@@ -30,7 +30,7 @@ Limits as documented by Cloudflare on 2026-12-23 ([Workers](https://developers.c
 | Subrequests per request | 50 | 10,000 |
 | Size of one variable or secret | 5 KB | 5 KB |
 
-- **The Free plan may be too small for CPU time.** Signing the Google JWT and parsing a large worksheet (up to 5,000 contacts) both use CPU, and this has not been measured on Cloudflare. Check it in the deployed tests. Moving to a paid plan is the owner's decision.
+- **This account is on Workers Paid** (confirmed by the owner). Signing the Google JWT and parsing the worksheet both use CPU. The [deployed run](tool-verification.md) reached 36 ms with 26 contacts, in either the Worker or its Durable Object. For another account, note that Workers Free allows 10 ms per HTTP request.
 - Cloudflare applies its Browser Integrity Check to every `workers.dev` host. Clients that send a default library `User-Agent` (Cloudflare's example is Python `urllib`) can be refused with error 1010 before the Worker runs.
 - Cloudflare recommends a route or custom domain for production. `workers.dev` is the approved choice for this demonstration.
 - **The rate limit is per isolate, not global.** Authenticated requests are limited to 60 per minute with a burst of 10 ([rules and limitations](../../README.md#rate-limit)). Cloudflare may serve one client from several isolates, so the effective limit can be higher. Unauthenticated requests are rejected but not limited, and count towards the daily request quota above.
@@ -160,7 +160,7 @@ npx wrangler rollback <version-id>
 ## 8. Known limitations
 
 - **Journal persistence is verified on a separate test Worker, not on this one.** The journal and its write block survived an interrupted write, a redeployment and an idle period there ([results](journal-persistence-verification.md)). For this Worker's own namespace, that is inferred. `wrangler deploy` without `--var` kept the variables on the test Worker, but has not been run on this one.
-- **The MCP tools are not yet verified as a whole on the deployed endpoint.** That is [#55](https://github.com/ashishpadave/google-sheets-mcp/issues/55).
-- **CPU time with a large worksheet is unmeasured** (section 1).
+- **The MCP tools are verified by one run, with one client at a time** ([results](tool-verification.md)). Concurrent use and load are not tested on the deployed Worker.
+- **CPU time is unmeasured with a large worksheet or under load.** The 36 ms measured with 26 contacts (section 1) is to be revisited in a later performance and capacity review.
 - **Plain HTTP is also answered.** `http://` requests to the `workers.dev` address are served, not redirected. Always configure clients with the `https://` URL, or the bearer token travels unencrypted.
 - **An unresolved write blocks all writes**, and no tool exists yet to resolve one.
