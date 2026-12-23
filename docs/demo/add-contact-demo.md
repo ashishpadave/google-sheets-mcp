@@ -94,7 +94,7 @@ contact_id	name	email	phone	company	notes	created_at	updated_at
 
 ### Run
 
-Start the Worker on localhost only, pointing it at the `AddDemo` tab. `--var` overrides the value in `.dev.vars` for this run only. Endpoint authentication is not implemented, so do not expose the port:
+Start the Worker on localhost only, pointing it at the `AddDemo` tab. `--var` overrides the value in `.dev.vars` for this run only. Every request needs the [bearer token](../../README.md#endpoint-authentication) from `.dev.vars`:
 
 ```sh
 npm run dev -- --ip 127.0.0.1 --port 8787 --var GOOGLE_SHEET_NAME:AddDemo
@@ -103,31 +103,35 @@ npm run dev -- --ip 127.0.0.1 --port 8787 --var GOOGLE_SHEET_NAME:AddDemo
 In another terminal (Git Bash shown):
 
 ```sh
-INSPECT="npx -y @modelcontextprotocol/inspector@2.20.0 --cli http://127.0.0.1:8787/mcp --transport http"
+read -rs MCP_TOKEN   # paste the MCP_BEARER_TOKEN value from .dev.vars, then press Enter
+inspect() {
+  npx -y @modelcontextprotocol/inspector@2.20.0 --cli http://127.0.0.1:8787/mcp --transport http \
+    --header "Authorization: Bearer $MCP_TOKEN" "$@"
+}
 
 # Tool discovery: add_contact and search_contacts
-$INSPECT --method tools/list
+inspect --method tools/list
 
 # 1. Successful add
 KEY=$(node -e "console.log(crypto.randomUUID())")
-$INSPECT --method tools/call --tool-name add_contact \
+inspect --method tools/call --tool-name add_contact \
   --tool-arg idempotency_key=$KEY --tool-arg "name=Demo Add Person" \
   --tool-arg email=demo.add@example.net --tool-arg "phone=+44 20 7946 0199" \
   --tool-arg "company=Synthetic Demo Ltd"
 
 # 2. Idempotent retry: the same command, the same KEY
-$INSPECT --method tools/call --tool-name add_contact \
+inspect --method tools/call --tool-name add_contact \
   --tool-arg idempotency_key=$KEY --tool-arg "name=Demo Add Person" \
   --tool-arg email=demo.add@example.net --tool-arg "phone=+44 20 7946 0199" \
   --tool-arg "company=Synthetic Demo Ltd"
 
 # 3. Duplicate email: a new key, the same email in different case
-$INSPECT --method tools/call --tool-name add_contact \
+inspect --method tools/call --tool-name add_contact \
   --tool-arg idempotency_key=$(node -e "console.log(crypto.randomUUID())") \
   --tool-arg "name=Demo Add Duplicate" --tool-arg email=Demo.Add@Example.NET
 
 # Search still works on the same tab
-$INSPECT --method tools/call --tool-name search_contacts --tool-arg "query=demo add"
+inspect --method tools/call --tool-name search_contacts --tool-arg "query=demo add"
 ```
 
 Expected results:
