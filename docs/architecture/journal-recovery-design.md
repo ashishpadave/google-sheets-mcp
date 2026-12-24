@@ -1,6 +1,6 @@
 # Journal recovery design
 
-**Status: accepted** (issue [#62](https://github.com/ashishpadave/google-sheets-mcp/issues/62)). `list` and `inspect` are implemented and verified on the test Worker only ([how to use them](../deployment/journal-administration.md)). `resolve` and `export` do not exist yet.
+**Status: accepted design; partial implementation, remaining work deferred.** Issue [#62](https://github.com/ashishpadave/google-sheets-mcp/issues/62) accepted the design. Signed `list` and `inspect` are implemented and were verified on the isolated test Worker only ([how to use them](../deployment/journal-administration.md)). `resolve` and `export` are intentionally deferred and are not required to close the portfolio MVP. No deployment or journal mutation is authorised by this status update.
 
 [ADR-006](decisions/ADR-006-operator-journal-recovery.md) records the decisions and alternatives. This document gives the detail needed to implement and operate them. [ADR-004](decisions/ADR-004-durable-object-write-coordinator.md) remains authoritative for journal statuses and the recovery procedure.
 
