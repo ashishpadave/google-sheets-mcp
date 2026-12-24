@@ -10,6 +10,9 @@
  * It needs a Wrangler login, or CLOUDFLARE_API_TOKEN and
  * CLOUDFLARE_ACCOUNT_ID. Get the expected ID from somewhere other than this
  * path, such as the namespace's object list in the Cloudflare dashboard.
+ *
+ * Exit codes: 0 all checks passed, 1 a check failed, 2 wrong usage, 3 the
+ * deployed object is not the expected one.
  */
 import { fileURLToPath } from "node:url";
 import { getPlatformProxy } from "wrangler";
@@ -23,13 +26,6 @@ if (!OBJECT_ID.test(expected)) {
   process.exit(2);
 }
 
-/** Refuses to go on unless the deployed object is the expected one. */
-function requireTarget(actual, wanted) {
-  if (actual !== wanted) {
-    throw new Error("TARGET_MISMATCH: refusing to continue");
-  }
-}
-
 function withTimeout(promise) {
   let timer;
   const timeout = new Promise((_, reject) => {
@@ -39,6 +35,7 @@ function withTimeout(promise) {
 }
 
 let failed = 0;
+let mismatch = false;
 async function check(name, run) {
   try {
     console.log(`PASS  ${name}: ${await withTimeout(run())}`);
@@ -83,39 +80,31 @@ try {
     return target;
   });
 
-  await check("the expected target is accepted", async () => {
+  // A local comparison: `target` takes no input, so the Worker has nothing to
+  // refuse. On a mismatch the tool stops here and calls nothing else.
+  await check("local guard: the target is the expected one", async () => {
     requireAnswer();
-    requireTarget(target, expected);
+    if (target !== expected) {
+      mismatch = true;
+      throw new Error("TARGET_MISMATCH: stopping, no further call is made");
+    }
     return "IDs match";
   });
 
-  await check("a mismatched target is refused", async () => {
-    requireAnswer();
-    const other = (target[0] === "0" ? "1" : "0") + target.slice(1);
-    let refusal;
-    try {
-      requireTarget(target, other);
-    } catch (error) {
-      refusal = error.message;
-    }
-    if (refusal === undefined) {
-      throw new Error("the mismatch was accepted");
-    }
-    return refusal;
-  });
-
-  await check("JournalAdmin has no fetch handler", async () => {
-    requireAnswer();
-    let response;
-    try {
-      response = await JOURNAL_ADMIN.fetch("https://worker/health");
-    } catch (error) {
-      return `refused: ${error?.message ?? error}`;
-    }
-    throw new Error(`fetch returned ${response.status}`);
-  });
+  if (!mismatch) {
+    await check("JournalAdmin has no fetch handler", async () => {
+      requireAnswer();
+      let response;
+      try {
+        response = await JOURNAL_ADMIN.fetch("https://worker/health");
+      } catch (error) {
+        return `refused: ${error?.message ?? error}`;
+      }
+      throw new Error(`fetch returned ${response.status}`);
+    });
+  }
 } finally {
   await proxy.dispose();
 }
 console.log(failed === 0 ? "Proof passed." : `Proof failed: ${failed} checks.`);
-process.exit(failed === 0 ? 0 : 1);
+process.exit(mismatch ? 3 : failed === 0 ? 0 : 1);

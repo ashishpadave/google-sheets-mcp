@@ -20,7 +20,7 @@ Windows 11, Node 24.24.0, Wrangler 4.176.2, using a `wrangler login` session.
 |---|---|
 | `getPlatformProxy` reaches the deployed Worker | **Passed.** `/health` on its default export returned `200 {"status":"ok"}`, although its public `workers.dev` address is off |
 | `JournalAdmin.target()` | **Failed, as expected:** `internal error; reference = …`. The deployed version does not have the entrypoint |
-| Expected target accepted, mismatch refused, no `fetch` handler | Not shown. They need an answer from `target()` |
+| Local target guard, no `fetch` handler | Not shown. They need an answer from `target()` |
 | The test Worker is unchanged | **Passed**, checked after two runs: `wrangler deployments list --json` was identical before and after |
 | The temporary proxy leaves no Worker behind | **Passed**, checked after two runs: `google-sheets-crm-mcp-journal-admin` did not exist before or after |
 | The local configuration cannot be deployed by mistake | **Passed:** `wrangler deploy --dry-run` fails, because there is no entry point |
@@ -33,7 +33,9 @@ A missing entrypoint gives only an opaque `internal error`. The operator tool sh
 node scripts/prove-journal-access.mjs <expected-object-id>
 ```
 
-Take the expected ID from the namespace's object list in the Cloudflare dashboard, not from this tool. All five checks must pass, and the exit code must be 0. Before deployment, any 64-digit hexadecimal value shows the results above.
+Take the expected ID from the namespace's object list, in the Cloudflare dashboard or its management API, not from this tool. All four checks must pass, and the exit code must be 0. Before deployment, any 64-digit hexadecimal value shows the results above.
+
+**The target guard is local.** The tool compares the ID that the Worker returns with the expected one. If they differ, it prints `TARGET_MISMATCH`, makes no further call and exits with code 3. To show this, run the proof again with one digit of the expected ID changed. This does **not** show the Worker refusing anything: `target` takes no input. Refusal by the Durable Object needs signed requests, which carry a `target` field, and must be tested when they are implemented.
 
 ## 4. Deploy the entrypoint to the test Worker (requires approval)
 
