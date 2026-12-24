@@ -200,7 +200,7 @@ All writes pass through one Durable Object, named from the configured spreadshee
 - While any entry is `UNRESOLVED`, all new writes are rejected with `WRITE_UNRESOLVED`. Reads continue.
 - Automatic reconciliation never changes the status of an `UNRESOLVED` entry. It may record observations for the operator, which cannot resolve the entry. The blocking state never expires and is never cleared automatically, including after an eviction, restart or deployment.
 - Only an explicit operator resolution, following ADR-004's recovery procedure, moves an entry from `UNRESOLVED` to `SUCCEEDED` or `FAILED`. Each resolution records the operator's identity, the resolution timestamp, the previous and new status, the resolution decision, the reason or supporting evidence, and the operator's explicit acceptance of responsibility.
-- No administrative API or MCP tool for resolution exists in the MVP. A restricted local administrative mechanism will be designed during Milestone 2.
+- No administrative API or MCP tool for resolution exists in the MVP. A restricted local mechanism is accepted, but not implemented, in [ADR-006](decisions/ADR-006-operator-journal-recovery.md).
 - The journal must survive isolate restarts, Durable Object eviction and reactivation, and normal deployments. Deployments keep the same Durable Object class, binding, namespace and deterministic object name. Namespace migrations and destructive storage changes require explicit migration planning and verification (ADR-004).
 
 ## 6. Data model and worksheet contract
@@ -341,7 +341,7 @@ No unit test should require Google credentials or a live LLM API.
 - Google Sheets is not a transactional database and does not enforce unique contact IDs or emails.
 - Google Sheets does not provide transactional writes or row-level compare-and-swap.
 - The write coordinator serializes this server's writes only. External spreadsheet modifications are outside its coordination.
-- A delayed Sheets write may complete after reconciliation. Ambiguous writes are therefore held as `UNRESOLVED`, blocking all writes until an operator resolves them with an auditable resolution record. The resolution mechanism is deferred to Milestone 2.
+- A delayed Sheets write may complete after reconciliation. Ambiguous writes are therefore held as `UNRESOLVED`, blocking all writes until an operator resolves them with an auditable resolution record. The resolution mechanism is defined in [ADR-006](decisions/ADR-006-operator-journal-recovery.md) and not implemented.
 - Google's documented maximum Sheets API processing time (180 seconds when the spike evidence was gathered) is an operational limit to be reverified during implementation, not an architectural guarantee. Waiting for it does not establish that an ambiguous write failed.
 - Changing the coordinator's class, namespace or naming scheme would orphan the journal. Such changes require an explicit, verified migration plan.
 - The architecture reduces consistency risks but cannot eliminate them. It makes no transactional guarantee.
@@ -350,7 +350,7 @@ No unit test should require Google credentials or a live LLM API.
 - One bearer token does not provide individual user identity or multi-tenant authorization.
 - Search reads a bounded worksheet range and is intended for a small contact register, not a large CRM dataset.
 - Audit history, soft delete, multi-user OAuth, multi-tenant configuration, bulk operations and a UI are out of scope.
-- The credential format and the journal retention period must be fixed during implementation. (SDK, Wrangler and compatibility-date versions were fixed in issue #16; see section 4. The owner approved the journal retention policy on PR #38 for issue #34: automatic `SUCCEEDED` and `FAILED` entries are pruned once 30 days have passed since they last changed, inside the write critical section and only when the write may proceed; `PENDING`, `UNRESOLVED` and operator-resolved entries are never pruned.) The restricted local administrative mechanism for resolving unresolved writes will be designed during Milestone 2; the recovery procedure itself is defined in ADR-004.
+- The credential format and the journal retention period must be fixed during implementation. (SDK, Wrangler and compatibility-date versions were fixed in issue #16; see section 4. The owner approved the journal retention policy on PR #38 for issue #34: automatic `SUCCEEDED` and `FAILED` entries are pruned once 30 days have passed since they last changed, inside the write critical section and only when the write may proceed; `PENDING`, `UNRESOLVED` and operator-resolved entries are never pruned.) The restricted local mechanism for resolving unresolved writes is defined in [ADR-006](decisions/ADR-006-operator-journal-recovery.md); the recovery procedure itself is defined in ADR-004.
 - Behaviour across many isolates, eviction and deployments can only be verified in a deployed environment.
 
 ## 14. Architecture baseline approval
