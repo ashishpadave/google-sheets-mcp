@@ -1,6 +1,6 @@
 # ADR-006: Resolve journal entries with a local, signed operator tool
 
-- **Status:** Accepted ([owner decision](https://github.com/ashishpadave/google-sheets-mcp/pull/63#issuecomment-8023844936)), on condition that the access path is first proven on the test Worker. Not implemented
+- **Status:** Accepted ([owner decision](https://github.com/ashishpadave/google-sheets-mcp/pull/63#issuecomment-8023844936)). Partially implemented: the access path, signed `list` and `inspect` commands were verified on the isolated test Worker under [PR #65](https://github.com/ashishpadave/google-sheets-mcp/pull/65). `resolve` and `export` are deferred; they are not MVP completion gates. The operator list is empty again, and this capability is not deployed to the demonstration Worker.
 - **Date:** 2026-12-24
 - **Extends:** [ADR-004](ADR-004-durable-object-write-coordinator.md) (operator recovery and resolution record)
 - **Related:** [Journal recovery design](../journal-recovery-design.md) (command contract, workflow, threats, tests), issue [#62](https://github.com/ashishpadave/google-sheets-mcp/issues/62)
