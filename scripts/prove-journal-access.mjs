@@ -19,6 +19,8 @@ import { getPlatformProxy } from "wrangler";
 
 const OBJECT_ID = /^[0-9a-f]{64}$/;
 const CALL_TIMEOUT_MS = 10_000;
+/** The Workers runtime's own error, which the tunnel returns as HTTP 500. */
+const NO_FETCH_HANDLER = "Handler does not export a fetch() function.";
 
 const expected = process.argv[2] ?? "";
 if (!OBJECT_ID.test(expected)) {
@@ -94,13 +96,12 @@ try {
   if (!mismatch) {
     await check("JournalAdmin has no fetch handler", async () => {
       requireAnswer();
-      let response;
-      try {
-        response = await JOURNAL_ADMIN.fetch("https://worker/health");
-      } catch (error) {
-        return `refused: ${error?.message ?? error}`;
+      const response = await JOURNAL_ADMIN.fetch("https://worker/health");
+      const body = await response.text();
+      if (response.status !== 500 || body !== NO_FETCH_HANDLER) {
+        throw new Error(`fetch returned an unexpected ${response.status}`);
       }
-      throw new Error(`fetch returned ${response.status}`);
+      return `500 ${body}`;
     });
   }
 } finally {

@@ -561,7 +561,7 @@ Transport (`http/`, `mcp/handler.ts`) is kept apart from MCP server definition (
 - [Cloudflare deployment guide](docs/deployment/cloudflare-deployment.md): prerequisites, variables and secrets, validation, deployment steps and rollback
 - [Client setup for the deployed endpoint](docs/deployment/client-setup.md): MCP Inspector, Claude Code and Claude Desktop, without exposing the token
 - [Deployed journal persistence results](docs/deployment/journal-persistence-verification.md): what was observed on Cloudflare and what is inferred
-- [Operator access path proof](docs/deployment/journal-access-proof.md): what is proven for the ADR-006 operator tool, and what still needs a test deployment
+- [Operator access path proof](docs/deployment/journal-access-proof.md): what is proven for the ADR-006 operator tool, how to repeat it, and the permission still to be established
 - [Deployed tool verification](docs/deployment/tool-verification.md): results for the MCP tools on the deployed endpoint
 - [GitHub workflow](docs/development/github-workflow.md): how issues, branches, pull requests, review and merge approval fit together, and the issue and PR templates
 
