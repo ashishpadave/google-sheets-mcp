@@ -36,6 +36,7 @@ The tool does not use the MCP bearer token or the Google key.
    },
    ```
 
+   Then run `npm run types` and commit the result. The generated type changes when the list goes from empty to not empty, or back.
 3. **Deploy.** This needs the owner's approval. For the test Worker, follow [the safe procedure](journal-access-proof.md#4-deploy-the-entrypoint-to-the-test-worker-requires-approval), which copies the list from `wrangler.jsonc`.
 4. **Record the expected object ID** in `targets.json`. Take it from the namespace's object list in the Cloudflare dashboard, not from this tool.
 
@@ -47,9 +48,38 @@ The tool does not use the MCP bearer token or the Google key.
 
 - Never commit, send or paste the key file or the passphrase. The tool asks for the passphrase and does not accept it as an argument.
 - The key file is encrypted, but Windows does not apply the tool's owner-only file mode. Keep the folder in your own user profile.
-- **To revoke a key,** remove its item and deploy. Do not remove the `JOURNAL_OPERATORS` variable itself: `keep_vars` would leave the old list in force. An empty list turns administration off.
-- **If a key is lost,** delete the file, create a new key and replace the enrolled item.
-- After any rollback, check `JOURNAL_OPERATORS`: an older version may bring a revoked key back.
+- **If a key is lost or exposed,** revoke it (below), then create and enrol a new one.
+
+### Revoke a key
+
+**Status: not yet verified on Cloudflare.** The table in the next section shows what is.
+
+1. Remove the operator's item from `JOURNAL_OPERATORS`. For the last operator, leave an empty list, `[]`, which turns administration off. **Never remove the variable itself:** the deployed list would stay in force.
+2. Run `npm run types`, and merge the change through a reviewed pull request.
+3. Deploy, with the owner's approval. **A normal deployment is not immediate:** a coordinator that is running can keep the old list for up to five minutes ([Cloudflare's default](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/)), and each request can keep it running. Either wait five minutes, or, for an exposed key, add this to the deploy command:
+
+   ```sh
+   --durable-objects-code-update-mode immediate
+   ```
+
+   It restarts the coordinator at once. A write in progress is then interrupted and may end as `UNRESOLVED`, which blocks writes. Do not make it the default.
+4. Check the deployed list with `npx wrangler versions view VERSION_ID --name WORKER_NAME`. Then have the operator run `list` with the revoked key, if that is safe. It must give `UNAUTHORIZED`, or `ADMIN_DISABLED` for an empty list.
+
+After any rollback, check the list again: an older version brings its own list back.
+
+### What is verified about the operator list
+
+`wrangler.jsonc` uses `keep_vars`, which tells Cloudflare to keep stored values that a deployment does not send.
+
+| Case | Sent by Wrangler 4.176.2 (`deploy --dry-run --outfile`) | Expected on Cloudflare | Verified on Cloudflare |
+|---|---|---|---|
+| First deployment, `[]` | `JOURNAL_OPERATORS`, empty list | Administration off | Not yet |
+| Enrolment | The full new list | The key works | Not yet |
+| Revocation of one key | The full new list, without the key | `UNAUTHORIZED` | Not yet |
+| All operators removed, `[]` | `JOURNAL_OPERATORS`, empty list | `ADMIN_DISABLED` | Not yet |
+| Variable removed from the file | Nothing for it, only the instruction to keep stored values | **The old list stays in force** | Not yet |
+
+Local tests show the Worker's half: a restarted object uses the new list, and one that is still running keeps the old list.
 
 ## 3. Commands
 
@@ -90,7 +120,7 @@ Add `--json` for the full result as JSON.
 
 The Durable Object itself makes every check, in this order: the operator list, the request's form and size (16 KiB), the key, the signature, the statement's fields, the command, the object ID, the time and replay. The operator's ID comes from the key that signed. A request that supplies one is refused.
 
-**Replay.** The object remembers each accepted request until it expires, so sending it again is refused. This memory is lost if the object restarts, because a read must not change storage. A captured read could then be repeated until it is five minutes old. It would return the same kind of metadata, to someone who already has Cloudflare access to the entrypoint.
+**Replay.** The object remembers each accepted request until it expires, so sending it again is refused. This memory is lost if the object restarts, because a read must not change storage. A captured read could then be repeated, once per restart, until it is five minutes old. The owner accepted this limit, and a test shows it. It would return the same kind of metadata, to someone who already has Cloudflare access to the entrypoint.
 
 **Logging.** One line per signed command: the command, result code, operator ID and operation ID. Statements, signatures and entries are never logged.
 

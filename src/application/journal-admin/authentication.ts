@@ -50,7 +50,7 @@ interface Operator {
 }
 
 /** Operators by `key_id`, or `null` if the list is absent, empty or invalid. */
-async function loadOperators(
+export async function loadOperators(
   value: unknown,
 ): Promise<Map<string, Operator> | null> {
   const parsed = operatorsSchema.safeParse(value);

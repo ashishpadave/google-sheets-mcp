@@ -2,7 +2,11 @@
  * The journal administration entrypoint (ADR-006) in local workerd. The real
  * remote binding is proven separately, by scripts/prove-journal-access.mjs.
  */
-import { createExecutionContext, runInDurableObject } from "cloudflare:test";
+import {
+  createExecutionContext,
+  evictDurableObject,
+  runInDurableObject,
+} from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import adminConfigText from "../../admin/wrangler.test-worker.jsonc?raw";
@@ -16,10 +20,16 @@ import {
   DurableObjectJournalStore,
   journalKey,
 } from "../../src/coordinator/journal-store";
+import { WriteCoordinator } from "../../src/coordinator/write-coordinator-object";
 import { hashAddPayload, type JournalEntry } from "../../src/domain/journal";
 import * as worker from "../../src/index";
 import { GoogleSheetsContactRepository } from "../../src/sheets/google-sheets-contact-repository";
-import { enrolledSigner, statement, testOperator } from "../helpers/operator";
+import {
+  enrolledSigner,
+  newSigner,
+  statement,
+  testOperator,
+} from "../helpers/operator";
 import {
   contactRow,
   fakeSheetsApi,
@@ -105,8 +115,8 @@ describe("signed commands on the real Durable Object", () => {
         GOOGLE_SPREADSHEET_ID: location.spreadsheetId,
         GOOGLE_SHEET_NAME: location.sheetName,
       }),
-      sign: (command: string, params = {}) =>
-        signer.sign(statement(command, objectId(location), params)),
+      sign: (command: string, params = {}, overrides = {}) =>
+        signer.sign(statement(command, objectId(location), params, overrides)),
       contents: () =>
         runInDurableObject(stub, async (_, state) => [
           ...(await state.storage.list()),
@@ -213,6 +223,67 @@ describe("signed commands on the real Durable Object", () => {
       expect(await stub.inspectJournal(request)).toMatchObject({ ok: false });
     }
     expect(await contents()).toEqual([]);
+  });
+
+  it("forgets accepted requests when the object restarts, but not their age", async () => {
+    // The accepted limitation (owner decision on PR #65): a captured read can
+    // be repeated once per restart, until it is five minutes old.
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const { entrypoint, stub, sign, contents } = await setUp();
+    const refused = { ok: false, code: "UNAUTHORIZED" };
+    const signed = await sign("list");
+    expect((await entrypoint.list(signed)).ok).toBe(true);
+    expect(await entrypoint.list(signed)).toEqual(refused);
+
+    await evictDurableObject(stub);
+    expect((await entrypoint.list(signed)).ok).toBe(true);
+    expect(await entrypoint.list(signed)).toEqual(refused);
+
+    await evictDurableObject(stub);
+    const expired = await sign(
+      "list",
+      {},
+      { issued_at: new Date(Date.now() - 5 * 60_000 - 1).toISOString() },
+    );
+    expect(await entrypoint.list(expired)).toEqual(refused);
+    expect(await contents()).toEqual([]);
+  });
+
+  it("applies a new operator list only in a restarted object", async () => {
+    // Local half of the revocation check. A second instance over the same
+    // storage stands for the object after a deployment and restart. What a
+    // deployment does to the variable is checked on Cloudflare itself.
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const entry = await unresolvedEntry();
+    const { stub, sign } = await setUp({
+      [journalKey(entry.operation_id)]: entry,
+    });
+    const other = { operator_id: "other", public_key: "" };
+    other.public_key = (await newSigner()).publicKey;
+    const listAfterRestart = async (operators: unknown[]) => {
+      const request = await sign("list");
+      return runInDurableObject(stub, (_, state) =>
+        new WriteCoordinator(state, {
+          ...env,
+          JOURNAL_OPERATORS: operators,
+        }).listJournal(request),
+      );
+    };
+
+    expect(await listAfterRestart(env.JOURNAL_OPERATORS)).toMatchObject({
+      ok: true,
+      writes_blocked: true,
+    });
+    expect(await listAfterRestart([other])).toEqual({
+      ok: false,
+      code: "UNAUTHORIZED",
+    });
+    expect(await listAfterRestart([])).toEqual({
+      ok: false,
+      code: "ADMIN_DISABLED",
+    });
+    // The instance that is still running keeps the list it started with.
+    expect((await stub.listJournal(await sign("list"))).ok).toBe(true);
   });
 
   it("sends Google Sheets read requests only", async () => {

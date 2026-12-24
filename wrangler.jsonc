@@ -24,8 +24,9 @@
   // The operators who may read the journal (ADR-006): a list of
   // { "operator_id", "public_key" }. Pseudonyms and public keys only, because
   // this file is tracked. An empty list turns journal administration off.
-  // Revoke an operator by removing their item. Never remove the variable:
-  // keep_vars would then leave the deployed list in force.
+  // Never remove the variable: keep_vars would keep the deployed list. To
+  // revoke an operator, follow docs/deployment/journal-administration.md,
+  // because a running coordinator can use the old list for five minutes.
   "vars": { "JOURNAL_OPERATORS": [] },
   // The single write coordinator (ADR-004). The binding name, class name,
   // namespace and the object name derived in src/coordinator/identity.ts are
