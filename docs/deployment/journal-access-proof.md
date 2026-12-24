@@ -2,7 +2,7 @@
 
 **Status: access path proven on the test Worker on 2026-12-24,** and the Cloudflare permission it needs is established by test (section 5). Issue [#64](https://github.com/ashishpadave/google-sheets-mcp/issues/64); design in [ADR-006](../architecture/decisions/ADR-006-operator-journal-recovery.md).
 
-Request signing, `journal list` and `journal inspect` were built afterwards: see [Journal administration](journal-administration.md). They are not deployed.
+Request signing, `journal list` and `journal inspect` were built afterwards: see [Journal administration](journal-administration.md). They were later verified on the test Worker.
 
 ## 1. What exists
 

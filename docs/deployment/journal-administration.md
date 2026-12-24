@@ -1,6 +1,6 @@
 # Journal administration: list and inspect
 
-**Status: implemented and tested locally. Not deployed.** Issue [#64](https://github.com/ashishpadave/google-sheets-mcp/issues/64); design in [ADR-006](../architecture/decisions/ADR-006-operator-journal-recovery.md) and the [journal recovery design](../architecture/journal-recovery-design.md).
+**Status: verified on the isolated test Worker, where administration is now turned off again (`[]`). Not deployed to the demonstration Worker.** Issue [#64](https://github.com/ashishpadave/google-sheets-mcp/issues/64); design in [ADR-006](../architecture/decisions/ADR-006-operator-journal-recovery.md) and the [journal recovery design](../architecture/journal-recovery-design.md).
 
 The operator tool shows why writes are blocked. It only reads: it cannot resolve an entry yet. It reaches the isolated test Worker only.
 
@@ -52,7 +52,7 @@ The tool does not use the MCP bearer token or the Google key.
 
 ### Revoke a key
 
-**Status: not yet verified on Cloudflare.** The table in the next section shows what is.
+**Status: verified on the test Worker with a normal deployment.** `immediate` mode, below, has not been tried. The table in the next section shows the results.
 
 1. Remove the operator's item from `JOURNAL_OPERATORS`. For the last operator, leave an empty list, `[]`, which turns administration off. **Never remove the variable itself:** the deployed list would stay in force.
 2. Run `npm run types`, and merge the change through a reviewed pull request.
@@ -73,11 +73,13 @@ After any rollback, check the list again: an older version brings its own list b
 
 | Case | Sent by Wrangler 4.176.2 (`deploy --dry-run --outfile`) | Expected on Cloudflare | Verified on Cloudflare |
 |---|---|---|---|
-| First deployment, `[]` | `JOURNAL_OPERATORS`, empty list | Administration off | Not yet |
-| Enrolment | The full new list | The key works | Not yet |
-| Revocation of one key | The full new list, without the key | `UNAUTHORIZED` | Not yet |
-| All operators removed, `[]` | `JOURNAL_OPERATORS`, empty list | `ADMIN_DISABLED` | Not yet |
-| Variable removed from the file | Nothing for it, only the instruction to keep stored values | **The old list stays in force** | Not yet |
+| First deployment, `[]` | `JOURNAL_OPERATORS`, empty list | Administration off | Yes, `ADMIN_DISABLED` |
+| Enrolment | The full new list | The key works | Yes, `list` and `inspect` |
+| Revocation of one key | The full new list, without the key | `UNAUTHORIZED` | Yes, when another key replaced it |
+| All operators removed, `[]` | `JOURNAL_OPERATORS`, empty list | `ADMIN_DISABLED` | Yes |
+| Variable removed from the file | Nothing for it, only the instruction to keep stored values | **The old list stays in force** | Yes, the key still worked |
+
+Verified on 24 December 2026 on the test Worker, in five deployments of commit `83267f1` that differed only in this list. After each one, the owner ran the tool with the same key ([evidence](https://github.com/ashishpadave/google-sheets-mcp/pull/65)).
 
 Local tests show the Worker's half: a restarted object uses the new list, and one that is still running keeps the old list.
 

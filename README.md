@@ -585,7 +585,7 @@ Bearer-token authentication ([#48](https://github.com/ashishpadave/google-sheets
 
 Milestone 4.1 has started. The Cloudflare deployment configuration is prepared and validated locally ([#52](https://github.com/ashishpadave/google-sheets-mcp/issues/52)). The Worker is deployed with synthetic data on a dedicated worksheet ([#53](https://github.com/ashishpadave/google-sheets-mcp/issues/53)). Journal persistence was verified on a separate test Worker; for the demonstration Worker's own namespace it is inferred ([results](docs/deployment/journal-persistence-verification.md)). All three MCP tools were verified on the deployed endpoint with MCP Inspector and Claude Code ([#55](https://github.com/ashishpadave/google-sheets-mcp/issues/55), [results](docs/deployment/tool-verification.md)).
 
-Next: the operator resolution mechanism. Its design is accepted in [ADR-006](docs/architecture/decisions/ADR-006-operator-journal-recovery.md) ([#62](https://github.com/ashishpadave/google-sheets-mcp/issues/62)). A local operator tool can list and inspect blocked writes ([#64](https://github.com/ashishpadave/google-sheets-mcp/issues/64)). It is not deployed, and resolving is not implemented.
+Next: the operator resolution mechanism. Its design is accepted in [ADR-006](docs/architecture/decisions/ADR-006-operator-journal-recovery.md) ([#62](https://github.com/ashishpadave/google-sheets-mcp/issues/62)). A local operator tool can list and inspect blocked writes ([#64](https://github.com/ashishpadave/google-sheets-mcp/issues/64)). It is verified on the isolated test Worker only, and resolving is not implemented.
 
 ## Licence
 
