@@ -3,7 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-12-22
 - **Supersedes:** The single-instance and in-process locking parts of [ADR-003](ADR-003-google-sheets-consistency.md)
-- **Related:** [ADR-005](ADR-005-typescript-cloudflare-workers.md), [Architecture](../architecture.md), [Operational limits](../../requirements/operational-limits.md), [Spike evidence](../evidence/README.md), [ADR-006](ADR-006-operator-journal-recovery.md) (proposed: the operator resolution mechanism)
+- **Related:** [ADR-005](ADR-005-typescript-cloudflare-workers.md), [Architecture](../architecture.md), [Operational limits](../../requirements/operational-limits.md), [Spike evidence](../evidence/README.md)
+- **Extended by:** [ADR-006](ADR-006-operator-journal-recovery.md) (2026-12-24): the operator resolution mechanism, fixed resolution decisions and retention of resolution records. Accepted, not implemented
 
 ## Context
 

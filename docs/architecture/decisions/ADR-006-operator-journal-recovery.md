@@ -1,6 +1,6 @@
 # ADR-006: Resolve journal entries with a local, signed operator tool
 
-- **Status:** Proposed. Not accepted until the owner approves it on GitHub. Nothing here is implemented
+- **Status:** Accepted ([owner decision](https://github.com/ashishpadave/google-sheets-mcp/pull/63#issuecomment-8023844936)), on condition that the access path is first proven on the test Worker. Not implemented
 - **Date:** 2026-12-24
 - **Extends:** [ADR-004](ADR-004-durable-object-write-coordinator.md) (operator recovery and resolution record)
 - **Related:** [Journal recovery design](../journal-recovery-design.md) (command contract, workflow, threats, tests), issue [#62](https://github.com/ashishpadave/google-sheets-mcp/issues/62)
@@ -59,9 +59,9 @@ Both are kept for as long as the Durable Object exists. The operator exports the
 
 ## What this changes in ADR-004
 
-These points need explicit review:
+The owner approved these extensions:
 
-| ADR-004 today | Proposed |
+| ADR-004 as accepted | With this ADR |
 |---|---|
 | No administrative API is implemented | The deployed script gains an administrative RPC interface. It is not HTTP or MCP, and every call needs an operator signature |
 | `decision` is free text, described by example | One of the four values above. No resolution record exists yet, so no stored data is affected |
@@ -98,6 +98,7 @@ Everything else stands, including the write block, the permitted transitions, au
 - Recovery works with the public endpoint disabled.
 - Operators must be trusted deployers. The Cloudflare access this path needs is also enough to deploy code, so **the signature gives attribution and stops accidental or indirect access. It does not stop a malicious account administrator.**
 - While the tool runs, Wrangler uploads a temporary proxy to Cloudflare's preview service, protected by a short-lived token. This is a transient surface outside the public Worker. A caller who got through it would still need an operator's signature.
-- The mechanism depends on Wrangler's remote bindings. RPC to a named entrypoint was confirmed by reading the pinned Wrangler 4.176.2 source and configuration schema. **It has not been run against Cloudflare.** The first implementation issue must prove it on the test Worker before anything else is built. If it fails, this ADR returns for review.
+- The mechanism depends on Wrangler's remote bindings. RPC to a named entrypoint was confirmed by reading the pinned Wrangler 4.176.2 source and configuration schema. **It has not been run against Cloudflare.** The first implementation issue must prove it on the test Worker before anything else is built. If it fails, work stops and this ADR returns for review.
+- Acceptance does not authorise any deployment, or any change to the test Worker. Each one needs the owner's explicit approval.
 - A lost key does not lock out recovery: a new one is enrolled by pull request and deployment.
 - An operator can still make a wrong decision. ADR-004's residual risk of a late write remains.

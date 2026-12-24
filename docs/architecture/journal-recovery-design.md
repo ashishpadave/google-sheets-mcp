@@ -1,6 +1,6 @@
 # Journal recovery design
 
-**Status: proposed, not implemented** (issue [#62](https://github.com/ashishpadave/google-sheets-mcp/issues/62)). The commands below do not exist yet.
+**Status: accepted, not implemented** (issue [#62](https://github.com/ashishpadave/google-sheets-mcp/issues/62)). The commands below do not exist yet.
 
 [ADR-006](decisions/ADR-006-operator-journal-recovery.md) records the decisions and alternatives. This document gives the detail needed to implement and operate them. [ADR-004](decisions/ADR-004-durable-object-write-coordinator.md) remains authoritative for journal statuses and the recovery procedure.
 
@@ -215,7 +215,7 @@ The entry keeps its current stored shape, so an older Worker version can still r
 | Durable Object | Local `workerd`, a separate object per test, mocked Google API | Signature checks, atomic storage, restart, interruption |
 | Deployed | Existing test Worker `google-sheets-crm-mcp-journal-test` | The real remote binding and one full recovery |
 
-Local tests may write an `UNRESOLVED` entry straight into test storage. The deployed test Worker [already holds a blocked journal](../deployment/journal-persistence-verification.md#5-isolation-and-cleanup) from a real interruption, so nothing needs to be faked. It can be used once; repeating it means repeating that document's procedure. Deploying to it and restoring its secrets needs the owner's approval.
+Local tests may write an `UNRESOLVED` entry straight into test storage. The deployed test Worker [already holds a blocked journal](../deployment/journal-persistence-verification.md#5-isolation-and-cleanup) from a real interruption, so nothing needs to be faked. It can be used once; repeating it means repeating that document's procedure. The owner approved this plan, but not its execution: deploying to that Worker, restoring its secrets or changing its journal each need explicit approval.
 
 | Area | Required cases |
 |---|---|
