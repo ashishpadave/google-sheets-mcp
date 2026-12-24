@@ -200,7 +200,7 @@ All writes pass through one Durable Object, named from the configured spreadshee
 - While any entry is `UNRESOLVED`, all new writes are rejected with `WRITE_UNRESOLVED`. Reads continue.
 - Automatic reconciliation never changes the status of an `UNRESOLVED` entry. It may record observations for the operator, which cannot resolve the entry. The blocking state never expires and is never cleared automatically, including after an eviction, restart or deployment.
 - Only an explicit operator resolution, following ADR-004's recovery procedure, moves an entry from `UNRESOLVED` to `SUCCEEDED` or `FAILED`. Each resolution records the operator's identity, the resolution timestamp, the previous and new status, the resolution decision, the reason or supporting evidence, and the operator's explicit acceptance of responsibility.
-- No administrative API or MCP tool for resolution exists in the MVP. A restricted local mechanism is accepted, but not implemented, in [ADR-006](decisions/ADR-006-operator-journal-recovery.md).
+- No administrative API or MCP tool for resolution exists in the MVP. A restricted local mechanism is accepted in [ADR-006](decisions/ADR-006-operator-journal-recovery.md). So far it can list and inspect entries, not resolve them.
 - The journal must survive isolate restarts, Durable Object eviction and reactivation, and normal deployments. Deployments keep the same Durable Object class, binding, namespace and deterministic object name. Namespace migrations and destructive storage changes require explicit migration planning and verification (ADR-004).
 
 ## 6. Data model and worksheet contract

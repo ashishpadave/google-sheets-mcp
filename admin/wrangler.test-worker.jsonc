@@ -1,0 +1,28 @@
+// LOCAL ONLY. NEVER DEPLOY. Connects this machine to the isolated test Worker
+// through remote service bindings (ADR-006).
+//
+// It has no "main", so `wrangler deploy` has nothing to deploy. It is in its
+// own folder so that Wrangler does not load the repository's local secrets.
+// "name" names the temporary preview proxy. It must never be the name of a
+// deployed Worker.
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "google-sheets-crm-mcp-journal-admin",
+  "compatibility_date": "2026-12-17",
+  "workers_dev": false,
+  "preview_urls": false,
+  "services": [
+    {
+      "binding": "JOURNAL_ADMIN",
+      "service": "google-sheets-crm-mcp-journal-test",
+      "entrypoint": "JournalAdmin",
+      "remote": true
+    },
+    // The public default export. Used only to show that the tunnel works.
+    {
+      "binding": "PUBLIC_WORKER",
+      "service": "google-sheets-crm-mcp-journal-test",
+      "remote": true
+    }
+  ]
+}

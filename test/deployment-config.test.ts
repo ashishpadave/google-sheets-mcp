@@ -4,6 +4,7 @@
  * configured values from the tracked file.
  */
 import { describe, expect, it } from "vitest";
+import { loadOperators } from "../src/application/journal-admin/authentication";
 import { writeCoordinatorName } from "../src/coordinator/identity";
 import wranglerJsonc from "../wrangler.jsonc?raw";
 
@@ -38,8 +39,16 @@ describe("wrangler.jsonc", () => {
     ).toBe('["sheet-id","Contacts"]');
   });
 
-  it("holds no configured values, and keeps those set on the Worker", () => {
-    expect(config).not.toHaveProperty("vars");
+  it("holds only the operator list, and keeps values set on the Worker", async () => {
+    // ADR-006: enrolment is tracked, so that it is reviewed. The variable must
+    // stay even when empty, because keep_vars would keep the deployed list.
+    const vars = config["vars"] as { JOURNAL_OPERATORS: unknown[] };
+    expect(Object.keys(vars)).toEqual(["JOURNAL_OPERATORS"]);
+    // The Worker's own check: one invalid item would disable every operator.
+    expect(vars.JOURNAL_OPERATORS).toBeInstanceOf(Array);
+    if (vars.JOURNAL_OPERATORS.length > 0) {
+      expect(await loadOperators(vars.JOURNAL_OPERATORS)).not.toBeNull();
+    }
     // A named environment would be a separate Worker with its own journal.
     expect(config).not.toHaveProperty("env");
     expect(config["keep_vars"]).toBe(true);

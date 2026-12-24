@@ -10,6 +10,10 @@ import { handleRequest } from "./http/router";
 // WRITE_COORDINATOR; the exported name must not change (see wrangler.jsonc).
 export { WriteCoordinator } from "./coordinator/write-coordinator-object";
 
+// Journal administration (ADR-006): RPC only, reachable through a service
+// binding and never over public HTTP. The default export must not refer to it.
+export { JournalAdmin } from "./coordinator/journal-admin";
+
 export default {
   fetch: (request, env) => handleRequest(request, env),
 } satisfies ExportedHandler<Env>;

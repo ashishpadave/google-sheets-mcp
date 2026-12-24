@@ -14,10 +14,15 @@
  * planned migration (ADR-004), not a routine edit.
  */
 import {
+  type JournalReader,
   type JournalStore,
   JournalStoreError,
 } from "../application/writes/journal-store";
-import { type JournalEntry, journalEntrySchema } from "../domain/journal";
+import {
+  type JournalEntry,
+  journalEntrySchema,
+  journalUuidSchema,
+} from "../domain/journal";
 
 /** Key prefix of journal entries. Part of the stored format. */
 export const JOURNAL_KEY_PREFIX = "journal/";
@@ -26,7 +31,7 @@ export function journalKey(operationId: string): string {
   return `${JOURNAL_KEY_PREFIX}${operationId}`;
 }
 
-export class DurableObjectJournalStore implements JournalStore {
+export class DurableObjectJournalStore implements JournalStore, JournalReader {
   readonly #storage: DurableObjectStorage;
 
   constructor(storage: DurableObjectStorage) {
@@ -34,16 +39,39 @@ export class DurableObjectJournalStore implements JournalStore {
   }
 
   async list(): Promise<JournalEntry[]> {
-    const stored = await this.#storage.list({ prefix: JOURNAL_KEY_PREFIX });
-    const entries: JournalEntry[] = [];
-    for (const [key, value] of stored) {
-      const parsed = journalEntrySchema.safeParse(value);
-      if (!parsed.success || key !== journalKey(parsed.data.operation_id)) {
-        throw new JournalStoreError();
-      }
-      entries.push(parsed.data);
+    const { entries, unreadableKeys } = await this.scan();
+    if (unreadableKeys.length > 0) {
+      throw new JournalStoreError();
     }
     return entries;
+  }
+
+  async scan(): Promise<{ entries: JournalEntry[]; unreadableKeys: string[] }> {
+    const stored = await this.#storage.list({ prefix: JOURNAL_KEY_PREFIX });
+    const entries: JournalEntry[] = [];
+    const unreadableKeys: string[] = [];
+    for (const [key, value] of stored) {
+      const entry = parseEntry(key, value);
+      if (entry === null) {
+        unreadableKeys.push(safeKey(key));
+      } else {
+        entries.push(entry);
+      }
+    }
+    return { entries, unreadableKeys };
+  }
+
+  async get(operationId: string): Promise<JournalEntry | null> {
+    const key = journalKey(operationId);
+    const value = await this.#storage.get(key);
+    if (value === undefined) {
+      return null;
+    }
+    const entry = parseEntry(key, value);
+    if (entry === null) {
+      throw new JournalStoreError();
+    }
+    return entry;
   }
 
   async put(entry: JournalEntry): Promise<void> {
@@ -63,4 +91,23 @@ export class DurableObjectJournalStore implements JournalStore {
     await this.#storage.delete(operationIds.map(journalKey));
     await this.#storage.sync();
   }
+}
+
+/** The entry stored under `key`, or `null` if it is not valid. */
+function parseEntry(key: string, value: unknown): JournalEntry | null {
+  const parsed = journalEntrySchema.safeParse(value);
+  return parsed.success && key === journalKey(parsed.data.operation_id)
+    ? parsed.data
+    : null;
+}
+
+/**
+ * The key as it may be shown. A key that is not in the journal's own format
+ * could hold anything, so its text is withheld.
+ */
+function safeKey(key: string): string {
+  const id = key.slice(JOURNAL_KEY_PREFIX.length);
+  return journalUuidSchema.safeParse(id).success
+    ? key
+    : `${JOURNAL_KEY_PREFIX}(unrecognized key)`;
 }

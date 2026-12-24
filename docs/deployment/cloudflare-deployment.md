@@ -69,7 +69,7 @@ All four are strings and none has a default. The accepted formats are in the [RE
 | `MAX_CONTACT_ROWS` | Fixed at the approved 5,000 (`MAX_CONTACTS` in `src/sheets/worksheet-contract.ts`) |
 | `GOOGLE_API_TIMEOUT_MS` | Fixed at the approved 10,000 ms (`src/sheets/sheets-api.ts`, `src/google/token-exchange.ts`) |
 
-**Why the variables are not in `wrangler.jsonc`.** That file is tracked, and the spreadsheet ID must not be. By default Wrangler deletes variables that the file does not list. `keep_vars` stops that, so the two values are given once and later deployments keep them. Wrangler shows `--var` values as `(hidden)`, but they are visible in the Cloudflare dashboard.
+**Why the variables are not in `wrangler.jsonc`.** That file is tracked, and the spreadsheet ID must not be. By default Wrangler deletes variables that the file does not list. `keep_vars` stops that, so the two values are given once and later deployments keep them. Wrangler shows `--var` values as `(hidden)`, but they are visible in the Cloudflare dashboard. The one exception is `JOURNAL_OPERATORS`, the list of [operators' public keys](journal-administration.md#2-set-up-an-operator): it is tracked so that every change is reviewed.
 
 **Changing either variable switches to a different write coordinator**, with an empty journal, and can hide an unresolved write. First confirm that the current journal holds no `PENDING` or `UNRESOLVED` entry (ADR-004). No tool for that check exists yet, so do not change them on a Worker that has handled writes.
 
