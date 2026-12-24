@@ -83,6 +83,10 @@ export default defineConfig({
         test: {
           name: "operator-tool",
           environment: "node",
+          // On Windows, a terminal opened at "d:" instead of "D:" makes the
+          // default pool load Vitest twice, and no test file loads ("failed to
+          // find the runner"). This pool resolves both to one copy.
+          pool: "vmThreads",
           include: ["test/admin/**/*.test.node.ts"],
         },
       },
