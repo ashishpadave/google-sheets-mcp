@@ -82,11 +82,21 @@ Rotate the token on a schedule that suits you, and at once if it may have leaked
 4. **Update the clients** with the new token.
 5. **Verify both tokens** with the check below: the new one must give `200` and the old one `401`. If the old token still works, the old version is still running: repeat step 3.
 
+The check uses the local endpoint unless `MCP_URL` is set. If you rotated a deployed Worker's token, first set `MCP_URL` to that Worker's endpoint. Use its `https://` address, because plain HTTP would send the token unencrypted:
+
 ```sh
-check() {   # paste a token, then press Enter; prints the HTTP status
+export MCP_URL=https://<worker>.<subdomain>.workers.dev/mcp   # deployed Worker only
+```
+
+Run `unset MCP_URL` to check the local endpoint again. The check prints the endpoint it uses, and keeps the token out of the process list.
+
+```sh
+check() {   # paste a token, then press Enter; prints the endpoint and the HTTP status
+  local url="${MCP_URL:-http://127.0.0.1:8787/mcp}"
+  echo "Endpoint: $url"
   read -rs TOKEN
-  curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/mcp \
-    -H "authorization: Bearer $TOKEN" \
+  printf 'authorization: Bearer %s\n' "$TOKEN" | curl -s -o /dev/null -w '%{http_code}\n' "$url" \
+    -H @- \
     -H 'content-type: application/json' \
     -H 'accept: application/json, text/event-stream' \
     -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
