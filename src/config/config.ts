@@ -115,6 +115,27 @@ export function getMcpBearerToken(env: object): string {
   return token.value;
 }
 
+/**
+ * Returns the validated spreadsheet ID and worksheet name alone, which
+ * identify the write coordinator. Journal administration needs them on a
+ * Worker whose secrets are missing. Throws `ConfigurationError`.
+ */
+export function getCoordinatorLocation(
+  env: object,
+): Pick<AppConfig, "spreadsheetId" | "sheetName"> {
+  const values = env as Readonly<Record<string, unknown>>;
+  const spreadsheetId = parseSpreadsheetId(values[CONFIG_KEYS.spreadsheetId]);
+  const sheetName = parseSheetName(values[CONFIG_KEYS.sheetName]);
+  if (!spreadsheetId.ok || !sheetName.ok) {
+    throw new ConfigurationError(
+      [spreadsheetId, sheetName]
+        .filter((result) => !result.ok)
+        .map((result) => result.issue),
+    );
+  }
+  return { spreadsheetId: spreadsheetId.value, sheetName: sheetName.value };
+}
+
 /** Validates configuration without caching. Throws `ConfigurationError`. */
 export function parseConfig(env: object): AppConfig {
   const values = env as Readonly<Record<string, unknown>>;

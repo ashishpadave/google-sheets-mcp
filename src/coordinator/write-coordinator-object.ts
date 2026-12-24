@@ -11,8 +11,9 @@
  * The class name `WriteCoordinator`, its binding and its namespace are a
  * compatibility commitment (see wrangler.jsonc).
  *
- * No route, MCP tool or administrative method exposes this object. It
- * offers no way to inspect or resolve journal entries.
+ * No route or MCP tool exposes this object's administrative methods. They
+ * are reached only through the RPC-only `JournalAdmin` entrypoint (ADR-006).
+ * There is no way to inspect or resolve journal entries yet.
  */
 import { DurableObject } from "cloudflare:workers";
 import {
@@ -52,6 +53,15 @@ export class WriteCoordinator extends DurableObject<Env> {
     return coordinator instanceof ContactWriteCoordinator
       ? coordinator.enhance(request)
       : coordinator;
+  }
+
+  /**
+   * This object's own ID, which the operator tool compares with the ID it
+   * expects (ADR-006). Needs no signature: the ID is a hash that reveals
+   * nothing about the spreadsheet. Does not touch storage or Google Sheets.
+   */
+  adminTarget(): string {
+    return this.ctx.id.toString();
   }
 
   /** The object's one coordinator, or the result when it cannot be created. */
