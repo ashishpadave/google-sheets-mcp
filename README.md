@@ -553,6 +553,7 @@ Transport (`http/`, `mcp/handler.ts`) is kept apart from MCP server definition (
 - [Operational limits](docs/requirements/operational-limits.md)
 - [Architecture](docs/architecture/architecture.md)
 - [Architecture decision records](docs/architecture/decisions/)
+- [Journal recovery design](docs/architecture/journal-recovery-design.md): proposed operator tool for resolving blocked writes, not implemented
 - [Architecture evidence](docs/architecture/evidence/): historical spike findings cited by ADR-004 and ADR-005, not the current implementation
 - [Search demo](docs/demo/search-contacts-demo.md): synthetic spreadsheet seed, live Google Sheets check, and MCP Inspector and Claude Desktop walkthroughs
 - [add_contact demo](docs/demo/add-contact-demo.md): reliability tests, live add check on an isolated worksheet, MCP Inspector walkthrough, and the guarantees and limits of unresolved writes
@@ -581,7 +582,7 @@ Bearer-token authentication ([#48](https://github.com/ashishpadave/google-sheets
 
 Milestone 4.1 has started. The Cloudflare deployment configuration is prepared and validated locally ([#52](https://github.com/ashishpadave/google-sheets-mcp/issues/52)). The Worker is deployed with synthetic data on a dedicated worksheet ([#53](https://github.com/ashishpadave/google-sheets-mcp/issues/53)). Journal persistence was verified on a separate test Worker; for the demonstration Worker's own namespace it is inferred ([results](docs/deployment/journal-persistence-verification.md)). All three MCP tools were verified on the deployed endpoint with MCP Inspector and Claude Code ([#55](https://github.com/ashishpadave/google-sheets-mcp/issues/55), [results](docs/deployment/tool-verification.md)).
 
-Next: the operator resolution mechanism, in its own issue, built on this foundation.
+Next: the operator resolution mechanism. Its design is proposed in [ADR-006](docs/architecture/decisions/ADR-006-operator-journal-recovery.md) ([#62](https://github.com/ashishpadave/google-sheets-mcp/issues/62)) and awaits the owner's decision. Nothing is implemented yet.
 
 ## Licence
 
