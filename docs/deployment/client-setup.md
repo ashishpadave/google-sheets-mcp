@@ -14,7 +14,7 @@ The token gives access to all three tools, including the writes. Google credenti
 
 - Use the `https://` URL only. The endpoint also answers plain HTTP, which would send the token unencrypted.
 - Never commit the token, or paste it into an issue, PR, screenshot or chat.
-- If it may have been exposed, [rotate it](../../README.md#rotating-the-token).
+- If it may have been exposed, [rotate it](../development/local-development.md#rotating-the-token).
 
 The commands below are for Git Bash. Run the `read` line on its own, paste the token and press Enter. The token is not displayed or saved in the shell history.
 

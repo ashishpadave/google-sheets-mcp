@@ -41,7 +41,7 @@ A blank issue is still available for questions and early notes.
 ### 3. Implement incrementally
 
 - Implement only the approved scope. If a requirement or an architectural decision has to change, stop and ask the owner; record the decision on the issue.
-- Run the relevant checks as the work progresses (see [README → Test and check](../../README.md#test-and-check)).
+- Run the relevant checks as the work progresses (see [testing](testing.md)).
 - Make focused commits and push the feature branch.
 
 ### 4. Open a draft PR early

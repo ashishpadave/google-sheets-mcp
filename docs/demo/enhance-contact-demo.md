@@ -63,7 +63,7 @@ If cleanup ever fails, delete the leftover `LiveEnhance …` tab by hand, and on
 
 ## 3. MCP client demonstration
 
-This uses the `AddDemo` tab from the [add_contact demo](add-contact-demo.md#3-mcp-client-demonstration), so the search seed stays unchanged. Each run adds one new synthetic contact and enhances only that one. Every request needs the [bearer token](../../README.md#endpoint-authentication) from `.dev.vars`. Keep the Worker on localhost:
+This uses the `AddDemo` tab from the [add_contact demo](add-contact-demo.md#3-mcp-client-demonstration), so the search seed stays unchanged. Each run adds one new synthetic contact and enhances only that one. Every request needs the [bearer token](../development/local-development.md#endpoint-authentication) from `.dev.vars`. Keep the Worker on localhost:
 
 ```sh
 npm run dev -- --ip 127.0.0.1 --port 8787 --var GOOGLE_SHEET_NAME:AddDemo

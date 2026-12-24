@@ -15,7 +15,7 @@ Deployment is manual, with the pinned Wrangler. The target is Cloudflare's nativ
 
 ## 1. Prerequisites and account limits
 
-- Node.js 24 and `npm ci` ([README](../../README.md#prerequisites)).
+- Node.js 24 and `npm ci` ([local development](../development/local-development.md#prerequisites)).
 - A Cloudflare account with a `workers.dev` subdomain (dashboard, *Workers & Pages*). The subdomain becomes part of the public URL.
 - Wrangler logged in to that account: `npx wrangler login`, then `npx wrangler whoami`. If the login can reach several accounts, set `CLOUDFLARE_ACCOUNT_ID` in the shell rather than in a tracked file.
 - The existing synthetic Google spreadsheet, shared with the service account as Editor.
@@ -33,7 +33,7 @@ Limits as documented by Cloudflare on 2026-12-23 ([Workers](https://developers.c
 - **This account is on Workers Paid** (confirmed by the owner). Signing the Google JWT and parsing the worksheet both use CPU. The [deployed run](tool-verification.md) reached 36 ms with 26 contacts, in either the Worker or its Durable Object. For another account, note that Workers Free allows 10 ms per HTTP request.
 - Cloudflare applies its Browser Integrity Check to every `workers.dev` host. Clients that send a default library `User-Agent` (Cloudflare's example is Python `urllib`) can be refused with error 1010 before the Worker runs.
 - Cloudflare recommends a route or custom domain for production. `workers.dev` is the approved choice for this demonstration.
-- **The rate limit is per isolate, not global.** Authenticated requests are limited to 60 per minute with a burst of 10 ([rules and limitations](../../README.md#rate-limit)). Cloudflare may serve one client from several isolates, so the effective limit can be higher. Unauthenticated requests are rejected but not limited, and count towards the daily request quota above.
+- **The rate limit is per isolate, not global.** Authenticated requests are limited to 60 per minute with a burst of 10 ([rules and limitations](../development/local-development.md#rate-limit)). Cloudflare may serve one client from several isolates, so the effective limit can be higher. Unauthenticated requests are rejected but not limited, and count towards the daily request quota above.
 
 ## 2. Reviewed configuration
 
@@ -59,7 +59,7 @@ Do not use `--name`, `--env` or a named environment: each addresses a different 
 | `GOOGLE_SPREADSHEET_ID` | Text variable | Yes | `--var` on the first deployment |
 | `GOOGLE_SHEET_NAME` | Text variable | Yes | `--var` on the first deployment |
 
-All four are strings and none has a default. The accepted formats are in the [README](../../README.md#configuration).
+All four are strings and none has a default. The accepted formats are in [local development](../development/local-development.md#configuration).
 
 **Fixed limits, not variables.** The architecture proposed three more variables. The owner decided to keep these values fixed ([decision](https://github.com/ashishpadave/google-sheets-mcp/issues/52#issuecomment-7988930455)). The Worker does not read the variables, so setting them has no effect:
 
@@ -104,7 +104,7 @@ These steps are kept as a record, and for deploying to another account. Run thes
    unset SPREADSHEET_ID SHEET_NAME
    ```
 
-2. **Provision the secrets.** Each command deploys a new version immediately. They can also be set before step 1, as was done here: Wrangler then creates a placeholder Worker of the same name, which step 1 replaces. Use a new token, not the local one ([how to generate it](../../README.md#rotating-the-token)).
+2. **Provision the secrets.** Each command deploys a new version immediately. They can also be set before step 1, as was done here: Wrangler then creates a placeholder Worker of the same name, which step 1 replaces. Use a new token, not the local one ([how to generate it](../development/local-development.md#rotating-the-token)).
 
    ```sh
    npx wrangler secret put GOOGLE_SERVICE_ACCOUNT_JSON < /path/outside/the/repository/key.json
