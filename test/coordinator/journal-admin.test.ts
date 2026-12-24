@@ -260,7 +260,10 @@ describe("signed commands on the real Durable Object", () => {
     });
     const other = { operator_id: "other", public_key: "" };
     other.public_key = (await newSigner()).publicKey;
-    const listAfterRestart = async (operators: unknown[]) => {
+    const listAfterRestart = async (
+      // The generated type differs between an empty and a filled list.
+      operators: Env["JOURNAL_OPERATORS"],
+    ) => {
       const request = await sign("list");
       return runInDurableObject(stub, (_, state) =>
         new WriteCoordinator(state, {
