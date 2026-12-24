@@ -1,6 +1,6 @@
 # Operator access path: proof
 
-**Status: access path proven on the test Worker on 2026-12-24. The minimum Cloudflare permission is still to be established** (section 5). Issue [#64](https://github.com/ashishpadave/google-sheets-mcp/issues/64); design in [ADR-006](../architecture/decisions/ADR-006-operator-journal-recovery.md).
+**Status: access path proven on the test Worker on 2026-12-24,** and the Cloudflare permission it needs is established by test (section 5). Issue [#64](https://github.com/ashishpadave/google-sheets-mcp/issues/64); design in [ADR-006](../architecture/decisions/ADR-006-operator-journal-recovery.md).
 
 Request signing, `journal list` and `journal inspect` are not implemented yet.
 
@@ -48,7 +48,7 @@ A missing entrypoint gives only an opaque `internal error`. The operator tool sh
 ## 3. Run the proof
 
 ```sh
-node scripts/prove-journal-access.mjs <expected-object-id>
+node scripts/prove-journal-access.mjs EXPECTED_OBJECT_ID
 ```
 
 Take the expected ID from the namespace's object list, in the Cloudflare dashboard or its management API, not from this tool. All four checks must pass, and the exit code must be 0.
@@ -75,20 +75,28 @@ The dry run passed. The deployment keeps the stored variables (`keep_vars`), and
 
 ## 5. Cloudflare permission
 
-**The minimum is not established.** The proof ran with a full `wrangler login`, which includes `workers_scripts:write` and many unrelated write permissions. That shows what is sufficient, not what is necessary.
+**Use an API token with only *Workers Scripts: Edit* on the account.** Of the permissions tested, it is the only one that works.
 
-Wrangler's source shows that the tunnel uploads a preview script (`POST /accounts/<id>/workers/scripts/<name>/edge-preview`). The likely minimum is therefore an API token with only *Workers Scripts: Edit* on this account. To confirm it, run the proof with such a token, then with a *Workers Scripts: Read* token, which should fail.
+The owner ran the proof on 2026-12-24 with restricted account API tokens, on Node 23.11.0:
 
-In PowerShell, from the repository root. The token is not displayed or saved in the shell history:
+| Token | Result |
+|---|---|
+| Entire account, *Workers Scripts: Edit* (shown as *Write* in the token summary) | **Passed**, all four checks |
+| The same token, changed to *Workers Scripts: Read* | **Refused** while starting the tunnel: `No access to the specified resource`, exit code 1 |
+| Only the test Worker, *Individual Workers: Editor* | **Refused** at the same request, with the same message |
+
+**Why a token for one Worker is refused.** Wrangler first uploads a temporary proxy under its own name, `google-sheets-crm-mcp-journal-admin`, which such a token does not cover.
+
+**Not tested:** the newer account-wide *Workers* permission (*Editor*, *Admin* and two read-only levels). Cloudflare marks *Workers Scripts* as *Legacy*, so repeat this test if it is withdrawn. Giving the proxy the test Worker's own name might make a single-Worker token work. That was not tried, because the proxy could then get that Worker's secrets.
+
+**Security implication.** This permission covers every Worker in the account, so the token can also deploy code to the demonstration Worker. ADR-006 accepts this: signatures will identify the operator, but cannot stop an account administrator. Give the token a short expiry and delete it after use.
+
+### Run the proof with a token
+
+Paste this as one line in PowerShell, from the repository root, with your own values for the two placeholders. It asks for the token without displaying it, and clears it afterwards. Without `token set: True`, Wrangler would use your normal login, and the result would say nothing about the token.
 
 ```powershell
-$t = Read-Host "API token" -AsSecureString
-$env:CLOUDFLARE_API_TOKEN = [Net.NetworkCredential]::new("", $t).Password
-$env:CLOUDFLARE_ACCOUNT_ID = Read-Host "Account ID"
-node scripts/prove-journal-access.mjs <expected-object-id>
-Remove-Item Env:CLOUDFLARE_API_TOKEN, Env:CLOUDFLARE_ACCOUNT_ID
+& { try { $t = Read-Host "API token" -AsSecureString; $env:CLOUDFLARE_API_TOKEN = [Net.NetworkCredential]::new("", $t).Password; $env:CLOUDFLARE_ACCOUNT_ID = "ACCOUNT_ID"; "token set: $([bool]$env:CLOUDFLARE_API_TOKEN)"; if ($env:CLOUDFLARE_API_TOKEN) { node scripts/prove-journal-access.mjs EXPECTED_OBJECT_ID; "exit code: $LASTEXITCODE" } } finally { Remove-Item Env:CLOUDFLARE_API_TOKEN, Env:CLOUDFLARE_ACCOUNT_ID -ErrorAction SilentlyContinue } }
 ```
 
-Delete both tokens afterwards. Share only the `PASS` and `FAIL` lines.
-
-**Security implication.** A credential that can write Workers scripts can also deploy code to the demonstration Worker. ADR-006 accepts this: signatures will identify the operator, but cannot stop an account administrator.
+Wrangler's errors can include the account ID. Remove it before sharing them.
