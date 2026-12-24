@@ -2,7 +2,7 @@
 
 A model-independent Model Context Protocol (MCP) server that exposes a small, controlled set of contact-management operations backed by a designated Google Sheet.
 
-**Project status:** MVP 0.1 requirements approved; TypeScript/Cloudflare Workers architecture approved 2026-12-22. Implementation has started: the Worker foundation, a stateless MCP endpoint, configuration validation, Google service-account authentication, the contact domain model, the Google Sheets repository adapter, the write journal model and the write coordinator Durable Object are in place. All three CRM tools are implemented: read-only `search_contacts`, and `add_contact` and `enhance_contact` through the write coordinator (see [Development](#development)). Every request to the MCP endpoint needs the configured bearer token (see [Endpoint authentication](#endpoint-authentication)). The Worker is [deployed](#deployment) with synthetic data only.
+**Project status:** The MVP 0.1 implementation and deployed MCP-tool verification are complete. The TypeScript/Cloudflare Worker exposes `search_contacts`, `add_contact` and `enhance_contact`; the deployed demonstration uses synthetic contact data and requires bearer-token authentication. The Google Sheets write coordinator and journal are implemented, with the consistency limitations and deferred operator recovery documented below. This repository is being treated as a completed portfolio MVP, not as a production-grade transactional CRM.
 
 > Independent portfolio demonstration; not a client engagement.
 
@@ -567,25 +567,43 @@ Transport (`http/`, `mcp/handler.ts`) is kept apart from MCP server definition (
 - [Deployed tool verification](docs/deployment/tool-verification.md): results for the MCP tools on the deployed endpoint
 - [GitHub workflow](docs/development/github-workflow.md): how issues, branches, pull requests, review and merge approval fit together, and the issue and PR templates
 
-## Status and next steps
+## Project status and remaining work
 
-The MVP requirements, tool contracts and Google Sheets consistency rules remain the functional baseline. Architecture documents and ADRs reflect the approved TypeScript/Cloudflare Workers direction.
+### Delivered MVP
 
-Milestone 1 is in progress. The TypeScript Worker foundation ([#16](https://github.com/ashishpadave/google-sheets-mcp/issues/16)) provides the project tooling, local `wrangler dev` execution, tests in the Workers runtime and a stateless MCP endpoint. Configuration validation and Google service-account authentication ([#20](https://github.com/ashishpadave/google-sheets-mcp/issues/20)) and the contact domain model, validation and canonicalization ([#22](https://github.com/ashishpadave/google-sheets-mcp/issues/22)) are implemented and unit-tested. `search_contacts` uses them.
+The original portfolio use case is implemented and deployed:
 
-Milestone 2 has started. The contact repository port and the Google Sheets adapter ([#24](https://github.com/ashishpadave/google-sheets-mcp/issues/24)) are implemented and tested against a mocked Sheets API. `search_contacts` reads through them; only the write coordinator writes through them.
+- The MCP server exposes three tools: `search_contacts`, `add_contact` and `enhance_contact`.
+- All three tools have automated coverage and were verified against the deployed endpoint with MCP Inspector and Claude Code ([deployed verification](docs/deployment/tool-verification.md)).
+- The Worker uses Google service-account authentication, a fixed spreadsheet/worksheet configuration and bearer-token authentication.
+- Writes are serialized through a Durable Object and journal. The design detects/reconciles ambiguous outcomes rather than blindly retrying an external Sheets write.
+- Search, add and enhancement walkthroughs use synthetic data and are documented in the [demo guides](docs/demo/).
 
-Milestone 3 has started. The write journal model and its status-transition rules ([#26](https://github.com/ashishpadave/google-sheets-mcp/issues/26)) are defined and unit-tested. The write coordinator Durable Object ([#34](https://github.com/ashishpadave/google-sheets-mcp/issues/34)) persists and uses them: serialized writes, the journal in durable storage, reconciliation and the unresolved-write block. The `add_contact` MCP tool ([#36](https://github.com/ashishpadave/google-sheets-mcp/issues/36)) forwards every add to it. Read-only `search_contacts` ([#30](https://github.com/ashishpadave/google-sheets-mcp/issues/30)) is implemented and covered by automated tests. Its live Google Sheets check and client demonstration are reproducible with the [search demo](docs/demo/search-contacts-demo.md). Their recorded evidence is in the issue's pull request.
+This is an independently built portfolio demonstration. It is not a transactional CRM and is not presented as production-ready.
 
-The M3.3 verification ([#37](https://github.com/ashishpadave/google-sheets-mcp/issues/37)) adds end-to-end reliability tests over Durable Object storage and the Sheets adapter, a live add check on an isolated worksheet, and an MCP Inspector walkthrough ([add_contact demo](docs/demo/add-contact-demo.md)). Writes are serialized only among this server's own requests: there is no transactional write and no uniqueness guarantee against people editing the spreadsheet directly. An `UNRESOLVED` write blocks all writes, and no operator-resolution interface exists yet.
+### Known limitations
 
-The `enhance_contact` MCP tool ([#44](https://github.com/ashishpadave/google-sheets-mcp/issues/44)) forwards every enhancement to the coordinator's enhancement workflow. Its verification ([#45](https://github.com/ashishpadave/google-sheets-mcp/issues/45)) adds reliability tests, a live check on an isolated worksheet and an MCP Inspector walkthrough ([enhance_contact demo](docs/demo/enhance-contact-demo.md)). An edit made directly in the spreadsheet can still race with an enhancement, because Google Sheets has no row-level compare-and-swap.
+- Google Sheets does not provide the transactional writes, uniqueness constraints or row-level compare-and-swap expected from a relational database. Direct spreadsheet edits can race with server writes.
+- A write whose outcome remains `UNRESOLVED` blocks subsequent writes. The automated coordinator reconciliation does not guarantee that every ambiguous outcome can be resolved.
+- The restricted operator tool can list and inspect journal entries. It was verified against the isolated test Worker only; it is disabled there again and is not deployed to the demonstration Worker.
+- Operator `resolve` and `export` are not implemented. Therefore, a permanently unresolved entry may require manual intervention outside the application before writes can resume. Do not use the demonstration service for important business records.
+- The deployed endpoint uses one shared bearer token for all three tools; it does not provide per-user identity or authorization.
+- Rate limiting is isolate-local, not a global abuse-prevention control.
+- The repository has no automated GitHub Actions CI workflow.
 
-Bearer-token authentication ([#48](https://github.com/ashishpadave/google-sheets-mcp/issues/48)) protects the MCP endpoint and all three tools.
+### Deferred work (not MVP completion gates)
 
-Milestone 4.1 has started. The Cloudflare deployment configuration is prepared and validated locally ([#52](https://github.com/ashishpadave/google-sheets-mcp/issues/52)). The Worker is deployed with synthetic data on a dedicated worksheet ([#53](https://github.com/ashishpadave/google-sheets-mcp/issues/53)). Journal persistence was verified on a separate test Worker; for the demonstration Worker's own namespace it is inferred ([results](docs/deployment/journal-persistence-verification.md)). All three MCP tools were verified on the deployed endpoint with MCP Inspector and Claude Code ([#55](https://github.com/ashishpadave/google-sheets-mcp/issues/55), [results](docs/deployment/tool-verification.md)).
+The following work is deliberately deferred. It is not the next implementation milestone and should not be treated as outstanding delivery required to demonstrate the original MCP use case.
 
-Next: the operator resolution mechanism. Its design is accepted in [ADR-006](docs/architecture/decisions/ADR-006-operator-journal-recovery.md) ([#62](https://github.com/ashishpadave/google-sheets-mcp/issues/62)). A local operator tool can list and inspect blocked writes ([#64](https://github.com/ashishpadave/google-sheets-mcp/issues/64)). It is verified on the isolated test Worker only, and resolving is not implemented.
+1. **Operator recovery completion:** implement signed `resolve` and `export`, then decide whether the isolated test Worker recovery verification is still worth performing. The accepted design remains documented in [ADR-006](docs/architecture/decisions/ADR-006-operator-journal-recovery.md) and the [journal recovery design](docs/architecture/journal-recovery-design.md). Any deployment or mutation of the test Worker's journal requires separate explicit owner approval.
+2. **Optional client walkthrough:** record a concise natural-language interaction with an MCP-compatible AI client showing contact search, duplicate-aware addition and user-confirmed enhancement. The server tools themselves are implemented and deployed; this is a portfolio presentation enhancement, not missing server functionality.
+3. **Public release housekeeping:** select a licence before presenting the repository as open-source. No licence is currently selected.
+
+Do not extend the Google Sheets-specific journal/recovery subsystem merely to make this MVP appear production-grade. If stronger transactional guarantees are needed, build a separate relational-database-backed implementation and compare the persistence adapters while keeping the MCP contract and agent-facing experience consistent.
+
+### Maintenance posture
+
+The MVP is considered feature-complete for its stated portfolio demonstration. Future changes should be limited to correctness/security fixes, documentation corrections, or a separately approved scope. The Google Sheets demonstration Worker should remain unchanged unless a specific deployment is explicitly approved.
 
 ## Licence
 
