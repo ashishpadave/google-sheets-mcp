@@ -4,15 +4,31 @@
  */
 import { createExecutionContext, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import adminConfigText from "../../admin/wrangler.test-worker.jsonc?raw";
 import {
   getWriteCoordinator,
   writeCoordinatorName,
 } from "../../src/coordinator/identity";
+import { JournalAdministration } from "../../src/application/journal-admin/journal-administration";
 import { JournalAdmin } from "../../src/coordinator/journal-admin";
+import {
+  DurableObjectJournalStore,
+  journalKey,
+} from "../../src/coordinator/journal-store";
+import { hashAddPayload, type JournalEntry } from "../../src/domain/journal";
 import * as worker from "../../src/index";
-import { TEST_SHEET_NAME, TEST_SPREADSHEET_ID } from "../helpers/sheets";
+import { GoogleSheetsContactRepository } from "../../src/sheets/google-sheets-contact-repository";
+import { enrolledSigner, statement, testOperator } from "../helpers/operator";
+import {
+  contactRow,
+  fakeSheetsApi,
+  HEADER,
+  TEST_SHEET_NAME,
+  TEST_SPREADSHEET_ID,
+  testContact,
+  testTokenProvider,
+} from "../helpers/sheets";
 import { authorizedWorkerFetch } from "../helpers/worker";
 
 const LOCATION = {
@@ -68,10 +84,187 @@ describe("JournalAdmin.target", () => {
   });
 });
 
+describe("signed commands on the real Durable Object", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** An entrypoint and coordinator of its own, with no Worker secrets. */
+  async function setUp(stored: Record<string, unknown> = {}) {
+    const location = { ...LOCATION, sheetName: `Admin ${crypto.randomUUID()}` };
+    const stub = getWriteCoordinator(env.WRITE_COORDINATOR, location);
+    await runInDurableObject(stub, async (_, state) => {
+      for (const [key, value] of Object.entries(stored)) {
+        await state.storage.put(key, value);
+      }
+    });
+    const signer = await enrolledSigner();
+    return {
+      stub,
+      entrypoint: admin({
+        GOOGLE_SPREADSHEET_ID: location.spreadsheetId,
+        GOOGLE_SHEET_NAME: location.sheetName,
+      }),
+      sign: (command: string, params = {}) =>
+        signer.sign(statement(command, objectId(location), params)),
+      contents: () =>
+        runInDurableObject(stub, async (_, state) => [
+          ...(await state.storage.list()),
+        ]),
+    };
+  }
+
+  async function unresolvedEntry(): Promise<JournalEntry> {
+    const contact = testContact();
+    return {
+      operation_id: crypto.randomUUID(),
+      operation_type: "add",
+      status: "UNRESOLVED",
+      contact_id: contact.contact_id,
+      idempotency_key: "0f8fad5b-d9cb-469f-a165-70867728950e",
+      payload_hash: await hashAddPayload(contact),
+      created_at: "2026-12-24T10:00:00.000Z",
+      updated_at: "2026-12-24T10:00:01.000Z",
+      attempt_count: 1,
+      observations: [],
+      resolution: null,
+    };
+  }
+
+  it("lists and inspects a blocked journal without changing it", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const entry = await unresolvedEntry();
+    const badKey = journalKey(crypto.randomUUID());
+    const { entrypoint, sign, contents } = await setUp({
+      [journalKey(entry.operation_id)]: entry,
+      [badKey]: { status: "UNRESOLVED" },
+      "journal/person0@example.com": {},
+    });
+    const before = await contents();
+
+    expect(await entrypoint.list(await sign("list"))).toEqual({
+      ok: true,
+      writes_blocked: true,
+      entries: [
+        {
+          operation_id: entry.operation_id,
+          operation_type: "add",
+          status: "UNRESOLVED",
+          created_at: entry.created_at,
+          updated_at: entry.updated_at,
+        },
+      ],
+      unreadable_count: 2,
+      unreadable_keys: expect.arrayContaining([
+        badKey,
+        "journal/(unrecognized key)",
+      ]),
+    });
+    expect(
+      await entrypoint.inspect(
+        await sign("inspect", { operation_id: entry.operation_id }),
+      ),
+    ).toMatchObject({
+      ok: true,
+      entry,
+      sheet_check: {
+        state: "UNREADABLE",
+        error: { code: "CONFIGURATION_ERROR" },
+      },
+    });
+    expect(
+      await entrypoint.inspect(
+        await sign("inspect", { operation_id: badKey.slice(8) }),
+      ),
+    ).toEqual({ ok: false, code: "JOURNAL_UNREADABLE" });
+
+    expect(await contents()).toEqual(before);
+    expect(log.mock.calls.map(([line]) => JSON.parse(line))).toEqual(
+      [
+        ["list", "OK", null],
+        ["inspect", "OK", entry.operation_id],
+        ["inspect", "JOURNAL_UNREADABLE", badKey.slice(8)],
+      ].map(([command, result, operation_id]) => ({
+        event: "journal_admin",
+        command,
+        result,
+        operator_id: testOperator.operatorId,
+        operation_id,
+      })),
+    );
+  });
+
+  it("refuses replays, unsigned calls and the bearer token", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const { entrypoint, stub, sign, contents } = await setUp();
+    const signed = await sign("list");
+
+    expect((await entrypoint.list(signed)).ok).toBe(true);
+    expect(await entrypoint.list(signed)).toEqual({
+      ok: false,
+      code: "UNAUTHORIZED",
+    });
+    for (const request of [undefined, env.MCP_BEARER_TOKEN, {}]) {
+      // Past the entrypoint, the object itself still refuses.
+      expect(await stub.listJournal(request)).toMatchObject({
+        ok: false,
+        code: "INVALID_REQUEST",
+      });
+      expect(await stub.inspectJournal(request)).toMatchObject({ ok: false });
+    }
+    expect(await contents()).toEqual([]);
+  });
+
+  it("sends Google Sheets read requests only", async () => {
+    const entry = await unresolvedEntry();
+    const { stub, sign, contents } = await setUp({
+      [journalKey(entry.operation_id)]: entry,
+    });
+    const api = fakeSheetsApi({
+      sheets: [
+        { title: TEST_SHEET_NAME, rows: [HEADER, contactRow(testContact())] },
+      ],
+    });
+    const request = await sign("inspect", { operation_id: entry.operation_id });
+    const before = await contents();
+    const result = await runInDurableObject(stub, (instance, state) =>
+      new JournalAdministration({
+        journal: new DurableObjectJournalStore(state.storage),
+        openRepository: () =>
+          new GoogleSheetsContactRepository({
+            config: LOCATION,
+            tokenProvider: testTokenProvider(),
+            fetch: api.fetch,
+          }),
+        operators: env.JOURNAL_OPERATORS,
+        target: instance.adminTarget(),
+        log: () => undefined,
+      }).inspect(request),
+    );
+
+    expect(result).toMatchObject({
+      ok: true,
+      sheet_check: { state: "MATCHES_EXPECTED", same_email_count: 0 },
+    });
+    expect(api.requests.length).toBeGreaterThan(0);
+    expect(api.writes()).toEqual([]);
+    expect(await contents()).toEqual(before);
+  });
+
+  it("reports a Worker without a spreadsheet by code only", async () => {
+    expect(await admin({}).list(undefined)).toEqual({
+      ok: false,
+      code: "CONFIGURATION_ERROR",
+    });
+  });
+});
+
 describe("administrative surface", () => {
   it("is RPC only", () => {
     expect(Object.getOwnPropertyNames(JournalAdmin.prototype).sort()).toEqual([
       "constructor",
+      "inspect",
+      "list",
       "target",
     ]);
     expect("fetch" in JournalAdmin.prototype).toBe(false);
@@ -83,18 +276,41 @@ describe("administrative surface", () => {
     expect(Object.keys(worker.default)).toEqual(["fetch"]);
   });
 
-  it.each(["/admin", "/journal", "/JournalAdmin", "/target", "/rpc"])(
-    "is not reachable at %s with the MCP bearer token",
-    async (path) => {
-      for (const method of ["GET", "POST"]) {
-        const response = await authorizedWorkerFetch(
-          `https://example.com${path}`,
-          { method },
-        );
-        expect(response.status).toBe(404);
-      }
-    },
-  );
+  it.each([
+    "/admin",
+    "/journal",
+    "/JournalAdmin",
+    "/target",
+    "/list",
+    "/inspect",
+    "/rpc",
+  ])("is not reachable at %s with the MCP bearer token", async (path) => {
+    for (const method of ["GET", "POST"]) {
+      const response = await authorizedWorkerFetch(
+        `https://example.com${path}`,
+        { method },
+      );
+      expect(response.status).toBe(404);
+    }
+  });
+});
+
+describe("MCP tools", () => {
+  it("are exactly the three contact tools", async () => {
+    const response = await authorizedWorkerFetch("https://example.com/mcp", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    const text = await response.text();
+
+    expect(
+      [...text.matchAll(/"name":"(\w+)"/g)].map((m) => m[1]).sort(),
+    ).toEqual(["add_contact", "enhance_contact", "search_contacts"]);
+  });
 });
 
 describe("admin/wrangler.test-worker.jsonc", () => {

@@ -1,5 +1,6 @@
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
+import { createTestOperator } from "./test/helpers/operator.node.ts";
 import { createTokenEndpointMock } from "./test/integration/token-endpoint.node.ts";
 
 // Tests run inside the Workers runtime (workerd via Miniflare), configured
@@ -13,6 +14,9 @@ import { createTokenEndpointMock } from "./test/integration/token-endpoint.node.
 // real ones. Live checks use vitest.live.config.ts instead.
 const tokenEndpoint = createTokenEndpointMock();
 
+/** An operator key made for this run, enrolled in the unit-test Worker. */
+const operator = await createTestOperator();
+
 /**
  * Blank Google configuration, which `getConfig` reports as missing, and a
  * synthetic bearer token, so that tests can pass endpoint authentication.
@@ -22,6 +26,9 @@ const UNIT_TEST_CONFIGURATION = {
   GOOGLE_SPREADSHEET_ID: "",
   GOOGLE_SHEET_NAME: "",
   MCP_BEARER_TOKEN: "unit-test-mcp-bearer-token-0123456789",
+  JOURNAL_OPERATORS: [
+    { operator_id: operator.operatorId, public_key: operator.publicKey },
+  ],
 };
 
 /** Refuses any outbound request a unit test makes by mistake. */
@@ -47,6 +54,7 @@ export default defineConfig({
         ],
         test: {
           name: "worker",
+          provide: { operator },
           include: ["test/**/*.test.ts"],
           exclude: ["test/integration/**"],
         },
@@ -68,6 +76,14 @@ export default defineConfig({
         test: {
           name: "auth-integration",
           include: ["test/integration/**/*.test.ts"],
+        },
+      },
+      {
+        // The local operator tool, which runs in Node.js, not in a Worker.
+        test: {
+          name: "operator-tool",
+          environment: "node",
+          include: ["test/admin/**/*.test.node.ts"],
         },
       },
     ],

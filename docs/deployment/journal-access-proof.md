@@ -2,13 +2,13 @@
 
 **Status: access path proven on the test Worker on 2026-12-24,** and the Cloudflare permission it needs is established by test (section 5). Issue [#64](https://github.com/ashishpadave/google-sheets-mcp/issues/64); design in [ADR-006](../architecture/decisions/ADR-006-operator-journal-recovery.md).
 
-Request signing, `journal list` and `journal inspect` are not implemented yet.
+Request signing, `journal list` and `journal inspect` were built afterwards: see [Journal administration](journal-administration.md). They are not deployed.
 
 ## 1. What exists
 
 | Part | Purpose |
 |---|---|
-| [`JournalAdmin`](../../src/coordinator/journal-admin.ts) | RPC-only entrypoint with one unsigned method, `target`. It returns the write coordinator's object ID and works without the Worker's secrets |
+| [`JournalAdmin`](../../src/coordinator/journal-admin.ts) | RPC-only entrypoint. The proof uses its one unsigned method, `target`, which returns the write coordinator's object ID and works without the Worker's secrets |
 | [`admin/wrangler.test-worker.jsonc`](../../admin/wrangler.test-worker.jsonc) | Local-only remote service bindings to `google-sheets-crm-mcp-journal-test` |
 | [`scripts/prove-journal-access.mjs`](../../scripts/prove-journal-access.mjs) | Runs the proof. Read-only |
 
@@ -53,7 +53,7 @@ node scripts/prove-journal-access.mjs EXPECTED_OBJECT_ID
 
 Take the expected ID from the namespace's object list, in the Cloudflare dashboard or its management API, not from this tool. All four checks must pass, and the exit code must be 0.
 
-**The target guard is local.** The tool compares the ID that the Worker returns with the expected one. If they differ, it prints `TARGET_MISMATCH`, makes no further call and exits with code 3. To show this, run the proof again with one digit of the expected ID changed. This does **not** show the Worker refusing anything: `target` takes no input. Refusal by the Durable Object needs signed requests, which carry a `target` field, and must be tested when they are implemented.
+**The target guard is local.** The tool compares the ID that the Worker returns with the expected one. If they differ, it prints `TARGET_MISMATCH`, makes no further call and exits with code 3. To show this, run the proof again with one digit of the expected ID changed. This does **not** show the Worker refusing anything: `target` takes no input. The Durable Object refuses a signed request for another object. That is tested locally, not yet on the deployed Worker.
 
 ## 4. Deploy the entrypoint to the test Worker (requires approval)
 

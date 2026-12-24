@@ -5,5 +5,10 @@
     "types": ["node"],
     "allowImportingTsExtensions": true
   },
-  "include": ["vitest.config.ts", "vitest.live.config.ts", "test/**/*.node.ts"]
+  "include": [
+    "vitest.config.ts",
+    "vitest.live.config.ts",
+    "admin/**/*.ts",
+    "test/**/*.node.ts"
+  ]
 }

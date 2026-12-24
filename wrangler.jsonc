@@ -21,6 +21,12 @@
   // never here, because this file is tracked. Without keep_vars, a deployment
   // would delete them. Secrets are not deleted by deployments.
   "keep_vars": true,
+  // The operators who may read the journal (ADR-006): a list of
+  // { "operator_id", "public_key" }. Pseudonyms and public keys only, because
+  // this file is tracked. An empty list turns journal administration off.
+  // Revoke an operator by removing their item. Never remove the variable:
+  // keep_vars would then leave the deployed list in force.
+  "vars": { "JOURNAL_OPERATORS": [] },
   // The single write coordinator (ADR-004). The binding name, class name,
   // namespace and the object name derived in src/coordinator/identity.ts are
   // a compatibility commitment: the write journal lives in that object, so

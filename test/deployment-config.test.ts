@@ -38,8 +38,17 @@ describe("wrangler.jsonc", () => {
     ).toBe('["sheet-id","Contacts"]');
   });
 
-  it("holds no configured values, and keeps those set on the Worker", () => {
-    expect(config).not.toHaveProperty("vars");
+  it("holds only the operator list, and keeps values set on the Worker", () => {
+    // ADR-006: enrolment is tracked, so that it is reviewed. The variable must
+    // stay even when empty, because keep_vars would keep the deployed list.
+    const vars = config["vars"] as { JOURNAL_OPERATORS: unknown[] };
+    expect(Object.keys(vars)).toEqual(["JOURNAL_OPERATORS"]);
+    for (const operator of vars.JOURNAL_OPERATORS) {
+      expect(operator).toEqual({
+        operator_id: expect.stringMatching(/^[a-z0-9][a-z0-9-]{0,63}$/),
+        public_key: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+      });
+    }
     // A named environment would be a separate Worker with its own journal.
     expect(config).not.toHaveProperty("env");
     expect(config["keep_vars"]).toBe(true);

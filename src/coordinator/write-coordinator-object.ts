@@ -12,10 +12,16 @@
  * compatibility commitment (see wrangler.jsonc).
  *
  * No route or MCP tool exposes this object's administrative methods. They
- * are reached only through the RPC-only `JournalAdmin` entrypoint (ADR-006).
- * There is no way to inspect or resolve journal entries yet.
+ * are reached through the RPC-only `JournalAdmin` entrypoint (ADR-006), and
+ * this object itself verifies the operator's signature on every request that
+ * reads the journal. There is no way to resolve journal entries yet.
  */
 import { DurableObject } from "cloudflare:workers";
+import {
+  type InspectJournalResult,
+  JournalAdministration,
+  type ListJournalResult,
+} from "../application/journal-admin/journal-administration";
 import {
   type AddContactResult,
   ContactWriteCoordinator,
@@ -28,6 +34,7 @@ import { DurableObjectJournalStore } from "./journal-store";
 
 export class WriteCoordinator extends DurableObject<Env> {
   #coordinator: ContactWriteCoordinator | undefined;
+  #administration: JournalAdministration | undefined;
 
   /**
    * Adds one contact: the idempotency check, the duplicate-email check and
@@ -62,6 +69,41 @@ export class WriteCoordinator extends DurableObject<Env> {
    */
   adminTarget(): string {
     return this.ctx.id.toString();
+  }
+
+  /** `journal list`. `request` is a signed request, not yet verified. */
+  listJournal(request: unknown): Promise<ListJournalResult> {
+    return this.#getAdministration().list(request);
+  }
+
+  /** `journal inspect`. `request` is a signed request, not yet verified. */
+  inspectJournal(request: unknown): Promise<InspectJournalResult> {
+    return this.#getAdministration().inspect(request);
+  }
+
+  /**
+   * The object's one administration instance, which remembers the requests
+   * it accepted. It does not need the Worker's secrets: without them only
+   * the sheet check is unavailable.
+   */
+  #getAdministration(): JournalAdministration {
+    this.#administration ??= new JournalAdministration({
+      journal: new DurableObjectJournalStore(this.ctx.storage),
+      openRepository: () => {
+        try {
+          return getIsolateContactRepository(getConfig(this.env));
+        } catch (error) {
+          if (error instanceof ConfigurationError) {
+            return "CONFIGURATION_ERROR";
+          }
+          throw error;
+        }
+      },
+      operators: this.env.JOURNAL_OPERATORS,
+      target: this.adminTarget(),
+      log: (record) => console.log(JSON.stringify(record)),
+    });
+    return this.#administration;
   }
 
   /** The object's one coordinator, or the result when it cannot be created. */

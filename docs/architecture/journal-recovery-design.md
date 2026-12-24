@@ -1,6 +1,6 @@
 # Journal recovery design
 
-**Status: accepted, not implemented** (issue [#62](https://github.com/ashishpadave/google-sheets-mcp/issues/62)). The commands below do not exist yet.
+**Status: accepted** (issue [#62](https://github.com/ashishpadave/google-sheets-mcp/issues/62)). `list` and `inspect` are implemented but not deployed ([how to use them](../deployment/journal-administration.md)). `resolve` and `export` do not exist yet.
 
 [ADR-006](decisions/ADR-006-operator-journal-recovery.md) records the decisions and alternatives. This document gives the detail needed to implement and operate them. [ADR-004](decisions/ADR-004-durable-object-write-coordinator.md) remains authoritative for journal statuses and the recovery procedure.
 
@@ -40,7 +40,7 @@ The tool sends `{ key_id, statement, signature }`. `statement` is the exact JSON
 
 Checks run in this order: size limit (16 KiB), known `key_id`, signature, strict schema, `command`, `target`, `issued_at`, then the command itself. Unknown fields are refused, including `operator_id`.
 
-A captured read can be replayed for up to five minutes, by someone who can already reach the entrypoint. It returns journal metadata only. A replayed `resolve` changes nothing (section 5).
+A captured read can be replayed for up to five minutes, by someone who can already reach the entrypoint. It returns journal metadata only. The implementation narrows this: the object also refuses a request it has already accepted, until it restarts. A replayed `resolve` changes nothing (section 5).
 
 **Enrolment.** `JOURNAL_OPERATORS` is a JSON list of `{ operator_id, public_key }`. Use a pseudonymous ID, not an email address, because the file is tracked. `key_id` is the SHA-256 of the public key. IDs and keys must be unique, and one person uses one ID. If the value is absent, empty or invalid, administration is refused and MCP requests are unaffected.
 

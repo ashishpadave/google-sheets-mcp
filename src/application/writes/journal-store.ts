@@ -31,6 +31,21 @@ export interface JournalStore {
   delete(operationIds: readonly string[]): Promise<void>;
 }
 
+/** Read access for journal administration (ADR-006). It cannot write. */
+export interface JournalReader {
+  /**
+   * Every valid entry, and the storage key of every unreadable one. Unlike
+   * `JournalStore.list`, it reports unreadable entries instead of failing.
+   */
+  scan(): Promise<{ entries: JournalEntry[]; unreadableKeys: string[] }>;
+  /**
+   * One entry, or `null` if there is none.
+   *
+   * @throws {JournalStoreError} if the stored entry is not valid.
+   */
+  get(operationId: string): Promise<JournalEntry | null>;
+}
+
 /**
  * The journal could not be read. Writes stay blocked until an operator
  * investigates; the message is fixed and holds no stored values.
