@@ -1,6 +1,6 @@
 # Journal administration: list and inspect
 
-**Status: verified on the isolated test Worker, where administration is now turned off again (`[]`). Not deployed to the demonstration Worker.** Issue [#64](https://github.com/ashishpadave/google-sheets-mcp/issues/64); design in [ADR-006](../architecture/decisions/ADR-006-operator-journal-recovery.md) and the [journal recovery design](../architecture/journal-recovery-design.md).
+**Status: `list` and `inspect` implemented and verified on the isolated test Worker. Administration is now turned off again (`[]`) and is not deployed to the demonstration Worker. `resolve` and `export` are deferred, not scheduled MVP work.** Issue [#64](https://github.com/ashishpadave/google-sheets-mcp/issues/64); design in [ADR-006](../architecture/decisions/ADR-006-operator-journal-recovery.md) and the [journal recovery design](../architecture/journal-recovery-design.md).
 
 The operator tool shows why writes are blocked. It only reads: it cannot resolve an entry yet. It reaches the isolated test Worker only.
 
