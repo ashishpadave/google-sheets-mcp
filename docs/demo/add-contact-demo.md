@@ -94,7 +94,7 @@ contact_id	name	email	phone	company	notes	created_at	updated_at
 
 ### Run
 
-Start the Worker on localhost only, pointing it at the `AddDemo` tab. `--var` overrides the value in `.dev.vars` for this run only. Every request needs the [bearer token](../../README.md#endpoint-authentication) from `.dev.vars`:
+Start the Worker on localhost only, pointing it at the `AddDemo` tab. `--var` overrides the value in `.dev.vars` for this run only. Every request needs the [bearer token](../development/local-development.md#endpoint-authentication) from `.dev.vars`:
 
 ```sh
 npm run dev -- --ip 127.0.0.1 --port 8787 --var GOOGLE_SHEET_NAME:AddDemo

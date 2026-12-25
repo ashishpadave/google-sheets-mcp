@@ -32,8 +32,8 @@ The active issue and its approved acceptance criteria define the task scope. App
 | Write journal model or status transitions | ADR-004; active issue | Journal types/schemas/tests; operational limits only for referenced constraints |
 | Durable Object, serialization, persistence or recovery | ADR-004; active issue | Wrangler config, generated Worker types and focused coordinator tests; ADR-005 |
 | Runtime, dependencies or Worker compatibility | ADR-005; `package.json`; `wrangler.jsonc` | Architecture technology stack; relevant test/tool configuration |
-| Deployment or Cloudflare resources | ADR-004 and ADR-005; deployment-specific issue | README deployment section and current Cloudflare configuration |
-| Tests, lint, formatting or build | `package.json`; relevant test/config files | README “Test and check” section |
+| Deployment or Cloudflare resources | ADR-004 and ADR-005; deployment-specific issue | `docs/deployment/cloudflare-deployment.md` and current Cloudflare configuration |
+| Tests, lint, formatting or build | `package.json`; relevant test/config files | `docs/development/testing.md` |
 | GitHub workflow | `docs/development/github-workflow.md`; active issue/PR | Relevant issue or PR template |
 
 Use the exact ADR file paths when opening an ADR. Do not read unrelated ADRs merely because they are listed in the table.
